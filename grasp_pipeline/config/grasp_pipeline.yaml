@@ -63,6 +63,13 @@ stabilizer:
   rot_tol_deg: 20.0
   min_score: 0.15
 
+# Global initial & return grasping pose "001" (captured from real ESTUN S3-60 on 2026-12-23)
+home_pose_001:
+  name: "001"
+  joints_deg: [85.88, 4.24, 76.06, 19.16, 78.96, 84.46]
+  joints_rad: [1.498951, 0.074003, 1.327553, 0.334432, 1.378042, 1.474024]
+  tcp_xyz_mm: [-155.90, 502.92, 145.71]
+
 place_pose_base:
   # Default safe drop-off pose (TCP in base_link); adjust to your target bin!
   xyz_m: [0.18, 0.42, 0.08]
@@ -76,3 +83,5 @@ safety:
   planning_group: manipulator
   tip_link: link_e
   planning_time_s: 5.0
+  # Hard cap on J6 rotation from current pose (forbids 180-deg camera flip while keeping full yaw coverage)
+  max_j6_delta_deg: 120.0

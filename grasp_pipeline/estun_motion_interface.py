@@ -59,7 +59,7 @@ from grasp_core import (
 
 JOINT_ORDER = ("Joint1", "Joint2", "Joint3", "Joint4", "Joint5", "Joint6")
 GRIPPER_DUMMY_JOINTS = ("Joint_q", "Joint_h1", "Joint_h2")
-BIG_ARM_WEIGHTS = (3.0, 2.5, 2.0, 1.0, 1.0, 1.0)
+BIG_ARM_WEIGHTS = (3.0, 2.5, 2.0, 1.0, 1.0, 2.5)
 
 
 def map_joint_state_by_name(names: Sequence[str], positions: Sequence[float]) -> Optional[List[float]]:
@@ -176,6 +176,10 @@ class EstunMotionInterface(Node):
         self.robot_model = RobotModel()
         self.T_link6_tcp, self.T_link6_cam = calibration_transforms(self.cfg)
         self.T_tcp_link6 = np.linalg.inv(self.T_link6_tcp)
+        h001 = self.cfg.get("home_pose_001", {})
+        self.home_001_rad: List[float] = [
+            float(x) for x in h001.get("joints_rad", [1.498951, 0.074003, 1.327553, 0.334432, 1.378042, 1.474024])
+        ]
 
         self._lock = threading.Lock()
         self._real_q: Optional[List[float]] = None
@@ -417,15 +421,16 @@ class EstunMotionInterface(Node):
 
                 best_sym = None
                 best_cost = 1e9
+                max_j6_rad = math.radians(float(self.cfg["safety"].get("max_j6_delta_deg", 100.0)))
                 for flip_deg in (0, 180):
                     Rf = (R_td @ R_flip_z) if flip_deg == 180 else R_td
                     f_pre = pose_dict_from_matrix(make_transform(Rf, pos_pre) @ self.T_tcp_link6)
                     q_pre = self._solve_ik(q0, f_pre)
-                    if q_pre is None:
+                    if q_pre is None or abs(q_pre[5] - q0[5]) > max_j6_rad:
                         continue
                     f_grp = pose_dict_from_matrix(make_transform(Rf, pos_grp) @ self.T_tcp_link6)
                     q_grp = self._solve_ik(q_pre, f_grp)
-                    if q_grp is None or max(abs(q_grp[j] - q_pre[j]) for j in range(6)) > 0.85:
+                    if q_grp is None or abs(q_grp[5] - q0[5]) > max_j6_rad or max(abs(q_grp[j] - q_pre[j]) for j in range(6)) > 0.85:
                         continue
                     cost = sum(abs(q_pre[j] - q0[j]) * BIG_ARM_WEIGHTS[j] for j in range(6))
                     if cost < best_cost:
@@ -451,10 +456,18 @@ class EstunMotionInterface(Node):
 
         lift_pts = build_reverse_lift_points(s2["exec_pts"], max_vel_rad_s=0.25)
         s3 = {"stage": "3_LIFT", "ok": True, "plan_ms": 0.1, "raw_waypoints": len(lift_pts), "note": "原路垂直直线抬起 (+100mm)"}
+        s4 = self._plan_joint_ompl("4_RETURN_001", list(lift_pts[-1]["q"]), list(self.home_001_rad))
+        if not s4["ok"]:
+            return GraspPlanResult(ok=False, message=f"4_RETURN_001 失败: {s4.get('error')}", stages=[s1, s2, s3, s4])
 
-        # Hard Z-floor safety audit on every single waypoint of all 3 segments
+        # Hard Z-floor safety audit on every single waypoint of all 4 segments
         z_floor = float(self.cfg["table_and_workspace"]["safe_grasp_z_min_m"])
-        segments = [("1_PREGRASP", s1["exec_pts"]), ("2_APPROACH", s2["exec_pts"]), ("3_LIFT", lift_pts)]
+        segments = [
+            ("1_PREGRASP", s1["exec_pts"]),
+            ("2_APPROACH", s2["exec_pts"]),
+            ("3_LIFT", lift_pts),
+            ("4_RETURN_001", s4["exec_pts"]),
+        ]
         for seg_name, pts in segments:
             if len(pts) == 0 or len(pts) > 85:
                 return GraspPlanResult(ok=False, message=f"{seg_name} 点数 {len(pts)} 超出安全上限 (1..85)")
@@ -475,9 +488,26 @@ class EstunMotionInterface(Node):
             flip_deg=flip_deg,
             target_tcp_mm=list(cand["tcp_grasp"]["xyz_mm"]),
             pregrasp_tcp_mm=list(cand["tcp_pregrasp"]["xyz_mm"]),
-            stages=[s1, s2, s3],
+            stages=[s1, s2, s3, s4],
             segments=segments,
         )
+
+    def go_home_001(self, dry_run: bool = True) -> Tuple[bool, str]:
+        """Plan and optionally move the real robot back to global initial pose 001."""
+        cur_q = self.get_current_joints(max_age_s=2.0)
+        if cur_q is None:
+            return False, "未收到实时 /joint_states，无法回位 001"
+        if max(abs(math.degrees(a - b)) for a, b in zip(cur_q, self.home_001_rad)) <= 1.5:
+            return True, "已在全局初始位 001"
+        s = self._plan_joint_ompl("RETURN_001", cur_q, list(self.home_001_rad))
+        if not s["ok"]:
+            return False, f"回位 001 规划失败: {s.get('error')}"
+        if dry_run:
+            return True, f"[DRY-RUN] 回位 001 规划成功 ({len(s['exec_pts'])} 点)"
+        self._send_segment_official(s["exec_pts"])
+        if not self.wait_for_arrival(self.home_001_rad, tol_deg=3.0, timeout_s=25.0):
+            return False, "回位 001 等待到位超时"
+        return True, "已安全回到全局初始位 001"
 
     def _send_segment_official(self, exec_pts: Sequence[Dict[str, Any]]) -> None:
         """Send trajectory via official s360eco_comm /execute_trajectory action server."""

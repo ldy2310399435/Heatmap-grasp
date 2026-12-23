@@ -69,17 +69,26 @@ JOINT_ORDER = ("Joint1", "Joint2", "Joint3", "Joint4", "Joint5", "Joint6")
 class DashboardRosNode(Node):
     def __init__(self, cfg_path: Path) -> None:
         super().__init__("estun_grasp_dashboard_node")
+        self.cfg_path = cfg_path
         self.cfg = load_simple_yaml(cfg_path)
         self.robot_model = RobotModel()
         self.T_link6_tcp, self.T_link6_cam = calibration_transforms(self.cfg)
         self.T_tcp_link6 = np.linalg.inv(self.T_link6_tcp)
         self.bridge = CvBridge()
+        h001 = self.cfg.get("home_pose_001", {})
+        self.home_001_rad: List[float] = [
+            float(x) for x in h001.get("joints_rad", [1.498951, 0.074003, 1.327553, 0.334432, 1.378042, 1.474024])
+        ]
 
         self.lock = threading.Lock()
         self.yolo_jpeg: Optional[bytes] = None
         self.yolo_frames = 0
         self.yolo_last_t = 0.0
         self.yolo_detections: List[Dict[str, Any]] = []
+        self.heatmap_jpeg: Optional[bytes] = None
+        self.heatmap_last_t = 0.0
+        self.rect_jpeg: Optional[bytes] = None
+        self.rect_last_t = 0.0
         self.graspnet_state: Optional[Dict[str, Any]] = None
         self.graspnet_last_t = 0.0
         self.last_plan_report: Optional[Dict[str, Any]] = None
@@ -93,6 +102,8 @@ class DashboardRosNode(Node):
 
         reliable = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(Image, "/estun/vision/debug_image", self._on_yolo_img, reliable)
+        self.create_subscription(Image, "/estun/hggd/heatmap_image", self._on_heatmap_img, reliable)
+        self.create_subscription(Image, "/estun/hggd/grasp_rect_image", self._on_rect_img, reliable)
         self.create_subscription(String, "/estun/vision/detections", self._on_yolo_det, reliable)
         self.create_subscription(String, "/estun/grasp/viz_state", self._on_grasp_viz, reliable)
         self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10)
@@ -135,6 +146,28 @@ class DashboardRosNode(Node):
                     self.yolo_jpeg = jpg.tobytes()
                     self.yolo_frames += 1
                     self.yolo_last_t = time.monotonic()
+        except Exception:
+            pass
+
+    def _on_heatmap_img(self, msg: Image) -> None:
+        try:
+            bgr = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if ok:
+                with self.lock:
+                    self.heatmap_jpeg = jpg.tobytes()
+                    self.heatmap_last_t = time.monotonic()
+        except Exception:
+            pass
+
+    def _on_rect_img(self, msg: Image) -> None:
+        try:
+            bgr = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if ok:
+                with self.lock:
+                    self.rect_jpeg = jpg.tobytes()
+                    self.rect_last_t = time.monotonic()
         except Exception:
             pass
 
@@ -331,6 +364,72 @@ class DashboardRosNode(Node):
         threading.Thread(target=_worker, daemon=True).start()
         return {"ok": True, "message": "已启动真机安全低速执行线程"}
 
+    def set_home_001_from_current(self) -> Dict[str, Any]:
+        """Record current real robot 6-joint pose as global home pose 001 and persist to YAML."""
+        now = time.monotonic()
+        with self.lock:
+            if self.real_joints_rad is None or (now - self.real_joints_time) > 2.0:
+                return {"ok": False, "error": "未收到实时 /joint_states，无法记录位置 001"}
+            q_rad = [round(float(x), 6) for x in self.real_joints_rad]
+            self.home_001_rad = list(q_rad)
+        q_deg = [round(math.degrees(x), 2) for x in q_rad]
+        T_tcp = self.robot_model.fk(q_rad, "base_link", "link6") @ self.T_link6_tcp
+        tcp_mm = [round(float(v * 1000.0), 2) for v in T_tcp[:3, 3]]
+        try:
+            import yaml  # type: ignore
+
+            self.cfg["home_pose_001"] = {
+                "name": "001",
+                "joints_deg": q_deg,
+                "joints_rad": q_rad,
+                "tcp_xyz_mm": tcp_mm,
+            }
+            self.cfg_path.write_text(yaml.safe_dump(self.cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        except Exception:
+            pass
+        return {"ok": True, "joints_deg": q_deg, "tcp_xyz_mm": tcp_mm}
+
+    def go_home_001_real(self, confirm_safe: bool = False) -> Dict[str, Any]:
+        """Plan collision-free MoveIt joint trajectory to pose 001 and execute slowly on real robot."""
+        if not confirm_safe:
+            return {"ok": False, "error": "安全互锁：请先勾选安全确认后再一键回位 001！"}
+        now = time.monotonic()
+        with self.lock:
+            if self.executing_busy or self.planning_busy:
+                return {"ok": False, "error": "当前正忙（规划或执行中）"}
+            if self.real_joints_rad is None or (now - self.real_joints_time) > 2.0:
+                return {"ok": False, "error": "未收到实时 /joint_states，拒绝执行回位 001"}
+            cur_q = list(self.real_joints_rad)
+            target_q = list(self.home_001_rad)
+            max_diff = max(abs(math.degrees(a - b)) for a, b in zip(cur_q, target_q))
+            if max_diff <= 1.5:
+                self.exec_status = {"state": "DONE", "message": "已在全局初始位 001（偏差 ≤ 1.5°，无需移动）", "time": time.strftime("%H:%M:%S")}
+                return {"ok": True, "message": "已在位置 001，无需移动"}
+            self.executing_busy = True
+            self.exec_status = {"state": "RUNNING", "message": "正在规划并低速回位至 001...", "time": time.strftime("%H:%M:%S")}
+
+        def _worker():
+            try:
+                plan = self._plan_joint_stage("RETURN_001", cur_q, target_q, note="一键回位 001")
+                if not plan.get("ok"):
+                    self._set_exec("ERROR", f"回位 001 规划失败: {plan.get('error')}")
+                    return
+                seg = plan["exec_pts"]
+                self._set_exec("RUNNING", f"正在低速回位 001 ({len(seg)} 点)...")
+                self._send_traj_11000(seg)
+                if not self._wait_for_arrival(target_q, tol_deg=3.0, timeout_s=25.0):
+                    self._set_exec("ERROR", "回位 001 等待到位超时（请检查实机状态/急停）")
+                    return
+                self._set_exec("DONE", "已安全回到全局初始位 001！")
+            except Exception as exc:
+                self._set_exec("ERROR", f"回位 001 异常: {exc}")
+            finally:
+                with self.lock:
+                    self.executing_busy = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"ok": True, "message": "已启动低速回位 001 线程"}
+
     def _set_exec(self, state: str, message: str) -> None:
         with self.lock:
             self.exec_status = {"state": state, "message": message, "time": time.strftime("%H:%M:%S")}
@@ -338,6 +437,14 @@ class DashboardRosNode(Node):
     def get_yolo_jpeg(self) -> Optional[bytes]:
         with self.lock:
             return self.yolo_jpeg
+
+    def get_heatmap_jpeg(self) -> Optional[bytes]:
+        with self.lock:
+            return self.heatmap_jpeg
+
+    def get_rect_jpeg(self) -> Optional[bytes]:
+        with self.lock:
+            return self.rect_jpeg
 
     def _links_with_tcp(self, q_rad: List[float]) -> List[Dict[str, Any]]:
         links = self.robot_model.fk_links(q_rad, "base_link", "link6")
@@ -836,6 +943,7 @@ class DashboardRosNode(Node):
 
                     best_sym = None
                     best_cost = 1e9
+                    max_j6_rad = math.radians(float(self.cfg["safety"].get("max_j6_delta_deg", 100.0)))
                     for flip_deg in (0, 180):
                         Rf = (R_td @ R_flip_z) if flip_deg == 180 else R_td
                         T_pre_tcp = make_transform(Rf, pos_pre)
@@ -845,16 +953,21 @@ class DashboardRosNode(Node):
                         q_pre = self._solve_ik_for_flange(start_q, f_pre)
                         if q_pre is None:
                             continue
+                        # Hard cap on J6 rotation to protect Eye-in-Hand D435i camera & USB cable
+                        if abs(q_pre[5] - start_q[5]) > max_j6_rad:
+                            continue
                         f_grp = pose_dict_from_matrix(T_grp_tcp @ self.T_tcp_link6)
                         q_grp = self._solve_ik_for_flange(q_pre, f_grp)
                         if q_grp is None:
+                            continue
+                        if abs(q_grp[5] - start_q[5]) > max_j6_rad:
                             continue
                         # Enforce same shoulder/elbow branch between PREGRASP and GRASP (MTC-style)
                         if max(abs(q_grp[j] - q_pre[j]) for j in range(6)) > 0.85:
                             continue
                         f_lft = pose_dict_from_matrix(T_lft_tcp @ self.T_tcp_link6)
-                        # Big-arm stability weights: keep J1/J2/J3 steady, let wrist J4-J6 adjust
-                        j_weights = (3.0, 2.5, 2.0, 1.0, 1.0, 1.0)
+                        # Big-arm + J6 stability weights: keep J1-J3 steady and minimize J6 camera rotation
+                        j_weights = (3.0, 2.5, 2.0, 1.0, 1.0, 2.5)
                         cost = sum(abs(q_pre[j] - start_q[j]) * j_weights[j] for j in range(6))
                         if cost < best_cost:
                             best_cost = cost
@@ -922,6 +1035,15 @@ class DashboardRosNode(Node):
                     stages_out.append({"stage": "3_LIFT", "ok": True, "plan_ms": 0.1, "raw_waypoints": len(lift_exec), "error": "原路垂直直线抬起 (+100mm，无翻转)"})
                     all_frames.extend(lift_frames)
                     exec_segments.append(("3_LIFT", lift_exec))
+                    # Stage 4: Return smoothly to global initial grasp pose 001
+                    lift_end_q = list(lift_exec[-1]["q"])
+                    s4 = self._plan_joint_stage("4_RETURN_001", lift_end_q, list(self.home_001_rad), note="返回全局初始抓取位 001")
+                    stages_out.append({"stage": "4_RETURN_001", "ok": s4["ok"], "plan_ms": s4.get("plan_ms", 0), "raw_waypoints": s4.get("raw_waypoints", 0), "error": s4.get("error", "") or s4.get("note", "")})
+                    if s4["ok"]:
+                        all_frames.extend(s4["frames"])
+                        exec_segments.append(("4_RETURN_001", s4["exec_pts"]))
+                    else:
+                        all_ok = False
                 else:
                     all_ok = False
             else:
@@ -959,12 +1081,18 @@ class DashboardRosNode(Node):
                 else (gs["joints_rad"] if gs else [math.radians(v) for v in [70.69, 22.23, 40.49, -14.65, 73.59, 78.06]])
             )
             real_fresh = bool(self.real_joints_rad is not None and (now - self.real_joints_time) < 2.0)
+            diff_001_deg = round(max(abs(math.degrees(a - b)) for a, b in zip(cur_q, self.home_001_rad)), 2)
             return {
                 "safety_mode": "PLAN_THEN_CONFIRM_EXECUTE",
                 "moveit_online": self.move_client.server_is_ready(),
                 "real_joints_fresh": real_fresh,
                 "executing_busy": self.executing_busy,
                 "exec_status": self.exec_status,
+                "home_pose_001": {
+                    "joints_deg": [round(math.degrees(x), 2) for x in self.home_001_rad],
+                    "max_diff_deg": diff_001_deg,
+                    "at_home": bool(real_fresh and diff_001_deg <= 2.5),
+                },
                 "table_box": make_table_collision_box(self.cfg),
                 "safe_grasp_z_min_mm": round(float(self.cfg["table_and_workspace"]["safe_grasp_z_min_m"]) * 1000.0, 2),
                 "yolo": {
@@ -1013,6 +1141,44 @@ def make_handler(ros_node: DashboardRosNode):
             if p == "/api/health":
                 self._send_json({"ok": True, "plan_only": True})
                 return
+            if p == "/api/hggd/rect_stream":
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    while True:
+                        jpg = ros_node.get_rect_jpeg()
+                        if jpg is not None:
+                            hdr = (
+                                b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                + str(len(jpg)).encode("ascii")
+                                + b"\r\n\r\n"
+                            )
+                            self.wfile.write(hdr + jpg + b"\r\n")
+                            self.wfile.flush()
+                        time.sleep(0.10)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+            if p == "/api/hggd/heatmap_stream":
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    while True:
+                        jpg = ros_node.get_heatmap_jpeg()
+                        if jpg is not None:
+                            hdr = (
+                                b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                + str(len(jpg)).encode("ascii")
+                                + b"\r\n\r\n"
+                            )
+                            self.wfile.write(hdr + jpg + b"\r\n")
+                            self.wfile.flush()
+                        time.sleep(0.10)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
             if p == "/api/yolo/stream":
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -1047,6 +1213,12 @@ def make_handler(ros_node: DashboardRosNode):
                     self._send_json(rep)
                 elif p == "/api/gripper":
                     rep = ros_node.send_gripper_io(close=bool(body.get("close", False)))
+                    self._send_json(rep)
+                elif p == "/api/robot/go_home_001":
+                    rep = ros_node.go_home_001_real(confirm_safe=bool(body.get("confirm_safe", False)))
+                    self._send_json(rep)
+                elif p == "/api/robot/set_home_001":
+                    rep = ros_node.set_home_001_from_current()
                     self._send_json(rep)
                 elif p == "/api/robot/push_joints":
                     ros_node.ingest_pushed_joints(body["joints_rad"])

@@ -107,12 +107,12 @@
 
 <div class="topbar">
   <div class="pills">
-    <h1>ESTUN S3-60 · YOLO + GraspNet + MoveIt 综合操控平台</h1>
+    <h1>ESTUN S3-60 · HGGD 热力图抓取 + MoveIt 2 操控平台</h1>
     <span class="pill warn" id="realJointPill">未连实机关节（仅可规划预览）</span>
   </div>
   <div class="pills">
     <span class="pill"><span class="dot" id="dotYolo"></span><span id="txtYolo">YOLO</span></span>
-    <span class="pill"><span class="dot" id="dotGrasp"></span><span id="txtGrasp">GraspNet</span></span>
+    <span class="pill"><span class="dot" id="dotGrasp"></span><span id="txtGrasp">HGGD 热力图</span></span>
     <span class="pill"><span class="dot" id="dotMoveit"></span><span id="txtMoveit">MoveIt</span></span>
   </div>
 </div>
@@ -121,7 +121,7 @@
   <!-- PANEL 1: YOLO -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">1. YOLO 实例分割与深度识别</h2>
+      <h2 class="card-title">1. YOLO 实例分割与原始 RGB 视角</h2>
       <span class="muted mono" id="yoloMeta">等待帧...</span>
     </div>
     <div class="media-box">
@@ -141,24 +141,33 @@
     </div>
   </div>
 
-  <!-- PANEL 2: GRASPNET -->
+  <!-- PANEL 2: PURE HGGD HEATMAP + 2D/6-DoF RECTANGLES -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">2. GraspNet 去桌面点云 &amp; Z-EFG-C50 抓姿</h2>
+      <h2 class="card-title">2. HGGD 热力图引导 &amp; 6-DoF 抓姿候选</h2>
       <span class="muted mono" id="graspMeta">等待推理...</span>
     </div>
-    <canvas class="viewport" id="grasp3d"></canvas>
+    <div style="display:grid; grid-template-columns:1fr; gap:8px;">
+      <div class="media-box" style="aspect-ratio:16/9; position:relative;">
+        <img id="hggdHeatmapImg" src="/api/hggd/heatmap_stream" alt="HGGD 抓取热力图" />
+        <span style="position:absolute;left:8px;top:6px;background:rgba(7,10,15,.72);padding:2px 7px;border-radius:4px;font-size:11px;color:#e2e8f0;">Stage 1 · 2D 抓取热力图 (AnchorGraspNet)</span>
+      </div>
+      <div class="media-box" style="aspect-ratio:16/9; position:relative;">
+        <img id="hggdRectImg" src="/api/hggd/rect_stream" alt="HGGD 2D/6-DoF 抓取矩形框" />
+        <span style="position:absolute;left:8px;top:6px;background:rgba(7,10,15,.72);padding:2px 7px;border-radius:4px;font-size:11px;color:#e2e8f0;">Stage 2 · 局部 6-DoF 抓取框 (绿=Top1 / 蓝=候选)</span>
+      </div>
+    </div>
     <div class="kpi-grid">
-      <div class="kpi"><div class="l">去桌面点云</div><div class="v" id="gPts">0</div></div>
+      <div class="kpi"><div class="l">2D 热力图峰值</div><div class="v" id="gPts">0</div></div>
       <div class="kpi"><div class="l">推理耗时</div><div class="v" id="gMs">—</div></div>
-      <div class="kpi ok"><div class="l">通过过滤</div><div class="v" id="gValid">0</div></div>
+      <div class="kpi ok"><div class="l">有效 6-DoF 抓姿</div><div class="v" id="gValid">0</div></div>
       <div class="kpi" id="gLockKpi"><div class="l">多帧锁定</div><div class="v" id="gLock">否</div></div>
     </div>
-    <div class="muted mono" id="gFilterLine">过滤统计：等待数据（宽度过滤已关闭 · 倾角 ≤ 45° | 底面 ≥ -33mm）</div>
+    <div class="muted mono" id="gFilterLine">纯 HGGD 流程：热力图引导 → 局部 6-DoF 细化 → 安全底面(Z ≥ -33mm)</div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>#</th><th>得分</th><th>宽度(mm)</th><th>倾角(°)</th><th>TCP XYZ (mm)</th></tr></thead>
-        <tbody id="graspTbody"><tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">等待 GraspNet 候选抓姿</td></tr></tbody>
+        <tbody id="graspTbody"><tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">等待 HGGD 候选抓姿</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -171,7 +180,7 @@
     </div>
     <canvas class="viewport" id="moveit3d"></canvas>
     <div class="row">
-      <button class="primary" id="btnPlan" style="flex:1; padding:8px 12px;">1. Plan 预览（物体正上方预备 → 直线抓取抬起）</button>
+      <button class="primary" id="btnPlan" style="flex:1; padding:8px 12px;">1. Plan 预览（预备 → 直线抓取 → 抬起 → 回 001）</button>
       <button class="sm" id="btnPlay" disabled>播放/暂停</button>
     </div>
     <div class="row">
@@ -188,6 +197,17 @@
       <button class="sm" id="btnGripOpen">张开夹爪 (IO=0)</button>
       <button class="sm" id="btnGripClose">闭合夹爪 (IO=1)</button>
       <span class="muted mono" id="execStatusText" style="flex:1; text-align:right;">状态：未执行</span>
+    </div>
+    <div style="padding:7px 9px; border:1px solid rgba(59,130,246,.45); border-radius:7px; background:rgba(59,130,246,.08); display:flex; flex-direction:column; gap:6px;">
+      <div class="row" style="justify-content:space-between;">
+        <span style="font-size:12px; font-weight:700; color:#bfdbfe;">全局初始抓取位 001</span>
+        <span class="muted mono" id="home001Status">检查中...</span>
+      </div>
+      <div class="muted mono" id="home001Joints" style="font-size:11px;">J1~J6: [85.88, 4.24, 76.06, 19.16, 78.96, 84.46]°</div>
+      <div class="row">
+        <button class="sm primary" id="btnGoHome001" disabled style="flex:1;">一键回位 001（低速）</button>
+        <button class="sm" id="btnSetHome001" disabled>设当前位置为 001</button>
+      </div>
     </div>
     <div id="planBanner" class="alert">
       预备位已优化为<strong>物体正上方 +100 mm</strong>，随后<strong>直线竖直下降抓取 → 竖直抬起 +120 mm</strong>。必须先 Plan 预览且同步实机关节后才允许点“执行真机”。
@@ -230,7 +250,6 @@ function makeOrbit(canvasId, drawFn, initYaw, initPitch, initZoom) {
   return cam;
 }
 
-const gCam = makeOrbit("grasp3d", drawGrasp3D, 0.78, 0.55, 1.05);
 const mCam = makeOrbit("moveit3d", drawMoveit3D, 0.85, 0.42, 0.52);
 
 function projPt(pt, center, cam, W, H) {
@@ -420,24 +439,24 @@ function render(st) {
       }).join("")
     : `<tr><td colspan="3" class="muted" style="text-align:center; padding:14px;">当前画面无检测目标</td></tr>`;
 
-  // GraspNet
+  // HGGD Heatmap + 6-DoF Candidates
   const gd = st.graspnet.data;
   if (gd) {
-    const cs = gd.cloud_stats || {}, fc = gd.filter_counts || {};
-    $("graspMeta").textContent = `seq=${gd.seq} · ${gd.infer_ms}ms · ${gd.joint_source === "live_joint_states" ? "实机姿态" : "默认观察姿态"}`;
-    $("gPts").textContent = cs.after_table_crop ?? 0;
+    const fc = gd.filter_counts || {};
+    $("graspMeta").textContent = `HGGD seq=${gd.seq} · ${gd.infer_ms}ms · ${gd.joint_source === "live_joint_states" ? "实机姿态" : "默认姿态"}`;
+    $("gPts").textContent = gd.num_2d_peaks ?? 0;
     $("gMs").textContent = gd.infer_ms + "ms";
     $("gValid").textContent = fc.accepted ?? 0;
     $("gLock").textContent = gd.locked ? `锁定 (${gd.locked.stability_hits}/${gd.locked.stability_window})` : "未锁";
     $("gLockKpi").className = "kpi " + (gd.locked ? "ok" : "warn");
-    $("gFilterLine").textContent = `原始 ${fc.input ?? 0} → 有效 ${fc.accepted ?? 0}（筛除：超宽 ${fc.rej_width ?? 0} / 倾角 ${fc.rej_tilt ?? 0} / 撞桌底面 ${fc.rej_floor_z ?? 0} / 越界 ${fc.rej_xy_bounds ?? 0}）`;
+    $("gFilterLine").textContent = `热力图 2D 峰 ${gd.num_2d_peaks ?? 0} → 6-DoF ${fc.input ?? 0} → 有效 ${fc.accepted ?? 0}（筛除：低分 ${fc.rej_score ?? 0} / 倾角 ${fc.rej_tilt ?? 0} / 底面 ${fc.rej_floor_z ?? 0} / 越界 ${fc.rej_xy_bounds ?? 0}）`;
     const cands = gd.candidates || [];
     $("graspTbody").innerHTML = cands.length
       ? cands.slice(0, 8).map((c, i) => `<tr>
           <td>${i + 1}</td><td class="mono">${c.score.toFixed(3)}</td>
           <td class="mono">${c.width_mm.toFixed(1)}</td><td class="mono">${c.tilt_from_down_deg.toFixed(1)}</td>
           <td class="mono">${c.tcp_grasp.xyz_mm.map(v => v.toFixed(1)).join(", ")}</td></tr>`).join("")
-      : `<tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">无满足 Z-EFG-C50 与安全底面条件的抓姿</td></tr>`;
+      : `<tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">无满足条件的热力图抓姿</td></tr>`;
   }
 
   $("btnPlan").disabled = st.planning_busy || st.executing_busy || !st.moveit_online || !(gd && (gd.locked || (gd.candidates && gd.candidates.length)));
@@ -448,6 +467,14 @@ function render(st) {
 
   const canExec = Boolean(st.real_joints_fresh && st.moveit_plan?.ok && $("chkSafeExec").checked && !st.executing_busy && !st.planning_busy);
   $("btnExecReal").disabled = !canExec;
+  const h001 = st.home_pose_001;
+  if (h001) {
+    $("home001Joints").textContent = `J1~J6: [${h001.joints_deg.join(", ")}]°`;
+    $("home001Status").textContent = h001.at_home ? "✓ 已在 001" : `偏离 001 (${h001.max_diff_deg}°)`;
+    $("home001Status").style.color = h001.at_home ? "#4ade80" : "#fbbf24";
+  }
+  $("btnGoHome001").disabled = !(st.real_joints_fresh && $("chkSafeExec").checked && !st.executing_busy && !st.planning_busy);
+  $("btnSetHome001").disabled = !(st.real_joints_fresh && !st.executing_busy);
   if (st.exec_status) {
     $("execStatusText").textContent = `状态：${st.exec_status.message}`;
   }
@@ -467,7 +494,6 @@ function render(st) {
       <td class="muted">${s.error || "无碰撞"}</td></tr>`).join("");
   }
 
-  drawGrasp3D();
   drawMoveit3D();
 }
 
@@ -513,6 +539,25 @@ $("btnGripClose").addEventListener("click", async () => {
   const res = await fetch("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ close: true }) });
   const d = await res.json();
   $("execStatusText").textContent = d.ok ? "夹爪已闭合 (IO=1)" : ("夹爪错误: " + d.error);
+});
+$("btnGoHome001").addEventListener("click", async () => {
+  if (!$("chkSafeExec").checked) return;
+  if (!confirm("确认低速驱动机械臂一键回到全局初始抓取位 001？请手持急停！")) return;
+  const res = await fetch("/api/robot/go_home_001", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm_safe: true }),
+  });
+  const d = await res.json();
+  if (!d.ok) alert("安全拦截：" + d.error);
+  await poll();
+});
+$("btnSetHome001").addEventListener("click", async () => {
+  if (!confirm("确认将当前实机六关节位置更新为新的全局初始位 001（并写入配置文件）？")) return;
+  const res = await fetch("/api/robot/set_home_001", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  const d = await res.json();
+  if (d.ok) $("execStatusText").textContent = "已更新全局初始位 001";
+  else alert("更新失败：" + d.error);
+  await poll();
 });
 
 $("btnPlay").addEventListener("click", () => { playing = !playing; });

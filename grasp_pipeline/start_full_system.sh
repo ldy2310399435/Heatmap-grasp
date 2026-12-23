@@ -7,6 +7,7 @@ WS_DIR="${ESTUN_WS_DIR:-$HOME/ESTUN_ros_ws}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 YOLO_MODEL="${YOLO_MODEL:-$REPO_DIR/yoloPT(czx)/best(4).pt}"
 CAM_FPS="${CAM_FPS:-6}"
+GRASP_ENGINE="${GRASP_ENGINE:-graspnet}"  # graspnet | hggd
 
 set +u
 source "$WS_DIR/estun_env.sh"
@@ -56,8 +57,13 @@ echo "[5/7] 启动 YOLO RGB-D 分割节点..."
   -p publish_base_points:=false &
 PIDS+=($!)
 
-echo "[6/7] 启动 GraspNet 6-DoF 抓取位姿推理节点..."
-"$HOME/venvs/graspnet/bin/python3" -u "$REPO_DIR/grasp_pipeline/graspnet_viz_node.py" &
+if [ "$GRASP_ENGINE" = "hggd" ]; then
+  echo "[6/7] 启动 HGGD 热力图 6-DoF 抓取位姿推理节点..."
+  "$HOME/venvs/hggd/bin/python3" -u "$REPO_DIR/grasp_pipeline/hggd_viz_node.py" &
+else
+  echo "[6/7] 启动 GraspNet 6-DoF 抓取位姿推理节点..."
+  "$HOME/venvs/graspnet/bin/python3" -u "$REPO_DIR/grasp_pipeline/graspnet_viz_node.py" &
+fi
 PIDS+=($!)
 
 echo "[7/7] 启动综合可视化与操控平台 http://127.0.0.1:8780 ..."
