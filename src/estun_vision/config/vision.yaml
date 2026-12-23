@@ -1,0 +1,17 @@
+estun_vision_node:
+  ros__parameters:
+    # Relative to the workspace; an absolute model_path launch argument overrides it.
+    model_path: "yoloPT(czx)/best(4).pt"
+    image_topic: "/camera/camera/color/image_raw"
+    depth_topic: "/camera/camera/aligned_depth_to_color/image_raw"
+    camera_info_topic: "/camera/camera/color/camera_info"
+    confidence: 0.35
+    iou: 0.45
+    device: "auto"
+    depth_scale: 0.001
+    min_depth_m: 0.10
+    max_depth_m: 3.00
+    sync_queue: 10
+    sync_slop_s: 0.10
+    publish_base_points: false
+    target_frame: "base_link"

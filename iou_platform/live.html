@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESTUN Vision · 实时摄像头 IoU</title>
+<style>
+:root{--ink:#172d44;--muted:#586b80;--line:#e0e8f2;--blue:#3477ef;--green:#099573;--red:#c34155}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:var(--ink);font:14px "Microsoft YaHei",sans-serif}
+header{background:#10263d;color:white;padding:18px 30px;display:flex;align-items:center;gap:14px;justify-content:space-between}
+header strong{font-size:18px}header a{color:#dbe8fb;text-decoration:none}main{max-width:1440px;margin:auto;padding:24px 30px}
+h1{font-size:24px;margin:0 0 7px}h2{font-size:16px;margin:0 0 12px}p{line-height:1.7;margin:0 0 12px}.muted{color:var(--muted)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;margin-top:18px}.panel{background:white;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.body{padding:16px}.controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.side{display:grid;gap:14px;align-content:start}
+button,select{font:inherit;padding:8px 11px;border-radius:7px;background:white;color:var(--ink);border:1px solid var(--line);max-width:100%}
+button{cursor:pointer}button:hover{border-color:var(--blue)}button.primary{background:var(--blue);border-color:var(--blue);color:white}button:disabled{cursor:default;opacity:.5}
+select{width:100%}#device{width:auto;max-width:50%}label{display:block;margin:10px 0 5px;color:var(--muted)}
+.view{position:relative;background:#14273b;display:grid;place-items:center;min-height:290px}.view canvas{display:block;max-width:100%;max-height:64vh;width:auto;height:auto}
+.view canvas.drawing{cursor:crosshair}#placeholder{padding:24px;text-align:center;color:#cfdded}#status{min-height:24px;margin:10px 0 0}video{display:none}
+.legend{display:flex;gap:18px;font-size:12px;padding:12px 16px}.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.dot.gt{background:#10c494}.dot.pred{background:#3b82ff}.score{font-size:42px;font-weight:750;margin-bottom:5px}.pass{color:var(--green)}.fail{color:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 5px;text-align:left;border-bottom:1px solid var(--line)}th{font-weight:500;color:var(--muted)}
+.hint{font-size:12px;background:#f2f6fc;border-radius:7px;padding:9px;margin:10px 0 0}.actions{margin-top:10px}[hidden]{display:none!important}
+details{margin-top:12px}summary{cursor:pointer;color:var(--muted)}.reference-source{display:block;font-size:11px;overflow-wrap:anywhere}
+@media(max-width:900px){main{padding:16px}.layout{grid-template-columns:1fr}.side{grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}}
+</style>
+</head>
+<body>
+<header><strong>ESTUN VISION / 实时 IoU</strong><a href="/">返回离线评测</a></header>
+<main>
+  <h1>摄像头参考 Mask IoU</h1>
+  <p class="muted">识别到物体后，自动从 single 标注库匹配同类参考轮廓。</p>
+  <div class="layout">
+    <section class="panel" aria-label="摄像头画面">
+      <div class="body">
+        <div class="controls">
+          <button class="primary" id="start">开启摄像头</button>
+          <button id="stop" disabled>停止</button>
+          <select id="device" aria-label="选择摄像头"><option value="">默认摄像头</option></select>
+        </div>
+        <p class="muted" id="status" role="status">等待开启摄像头</p>
+      </div>
+      <div class="view">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="preview" aria-label="实时图像及轮廓" hidden></canvas>
+        <div id="placeholder">点击「开启摄像头」，并在浏览器提示中允许访问。</div>
+      </div>
+      <div class="legend"><span><i class="dot gt"></i>参考轮廓</span><span><i class="dot pred"></i>模型预测</span><span id="frame-info" class="muted"></span></div>
+    </section>
+    <div class="side">
+      <section class="panel body" aria-labelledby="reference-heading">
+        <h2 id="reference-heading">自动匹配参考轮廓</h2>
+        <p id="active-model" class="muted">正在读取模型信息…</p>
+        <p class="hint" id="reference-info">识别出类别后，对齐轮廓中心并等比缩放，选取同类中 IoU 最高的样本。</p>
+        <details id="manual-controls">
+        <summary>手动指定参考（可选）</summary>
+        <label for="library">single 标注库</label>
+        <select id="library"><option value="">选择一张参考图</option></select>
+        <label for="class-name">手绘轮廓的目标类别</label>
+        <select id="class-name"></select>
+        <div class="controls actions">
+          <button id="draw" disabled>定格并绘制</button>
+          <button id="clear" disabled>恢复自动匹配</button>
+        </div>
+        <div id="drawing-actions" class="controls actions" hidden>
+          <button class="primary" id="save" disabled>应用轮廓</button>
+          <button id="undo">撤销点</button>
+          <button id="cancel">取消绘制</button>
+        </div>
+        </details>
+      </section>
+      <section class="panel body" aria-labelledby="score-heading">
+        <h2 id="score-heading">当前帧参考 Mask IoU</h2>
+        <div class="score" id="score">—</div>
+        <p class="muted" id="verdict">等待摄像头帧</p>
+        <div id="results"></div>
+        <p class="hint" id="score-note">自动分数表示对齐后的轮廓相似度。多实例时，大分数取已匹配实例的最低 IoU。</p>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const video = byId('video');
+const preview = byId('preview');
+const capture = document.createElement('canvas');
+const lastFrame = document.createElement('canvas');
+const interval = 500;
+let stream = null;
+let opening = false;
+let busy = false;
+let timer;
+let frameReady = false;
+let reference = null;
+let libraryRequest = 0;
+let cameraRequest = 0;
+let epoch = 0;
+let draft = null;
+let prediction = null;
+
+function status(message) {
+  byId('status').textContent = message;
+}
+
+function updateControls() {
+  byId('start').disabled = opening || !!stream;
+  byId('stop').disabled = !stream && !opening;
+  byId('draw').disabled = !frameReady || draft !== null || !byId('class-name').value;
+  byId('clear').disabled = !reference || draft !== null;
+  byId('library').disabled = draft !== null;
+  byId('class-name').disabled = draft !== null;
+  byId('drawing-actions').hidden = draft === null;
+  byId('save').disabled = !draft || draft.length < 3;
+  preview.classList.toggle('drawing', draft !== null);
+}
+
+function scaledReference(width, height) {
+  if (!reference) return [];
+  const scale = Math.min(width / reference.width, height / reference.height);
+  const left = (width - reference.width * scale) / 2;
+  const top = (height - reference.height * scale) / 2;
+  return reference.instances.map(instance => ({
+    label: instance.label,
+    polygons: instance.polygons.map(polygon => polygon.map(([x,y]) => [
+      Math.max(0, Math.min(width, left + x * scale)),
+      Math.max(0, Math.min(height, top + y * scale))
+    ]))
+  }));
+}
+
+function drawPolygon(context, points, color, closed = true) {
+  if (!points.length) return;
+  context.beginPath();
+  context.moveTo(...points[0]);
+  for (const point of points.slice(1)) context.lineTo(...point);
+  if (closed) {
+    context.closePath();
+    context.fillStyle = color + '35';
+    context.fill();
+  }
+  context.strokeStyle = color;
+  context.lineWidth = 2;
+  context.stroke();
+}
+
+function renderFrame() {
+  if (!frameReady) return;
+  const {width, height} = lastFrame;
+  preview.width = width;
+  preview.height = height;
+  preview.hidden = false;
+  byId('placeholder').hidden = true;
+  const context = preview.getContext('2d');
+  context.drawImage(lastFrame, 0, 0);
+  if (draft) {
+    drawPolygon(context, draft, '#10c494', false);
+    context.fillStyle = '#10c494';
+    for (const [x,y] of draft) context.fillRect(x - 3, y - 3, 6, 6);
+    return;
+  }
+  const outlines = reference ? scaledReference(width, height) : (prediction?.references || []);
+  for (const instance of outlines) {
+    for (const polygon of instance.polygons) drawPolygon(context, polygon, '#10c494');
+  }
+  for (const item of prediction?.predictions || []) {
+    drawPolygon(context, item.points, '#3b82ff');
+    if (item.points.length) {
+      const [x,y] = item.points[0];
+      const label = `${item.label} ${Math.round(item.confidence * 100)}%`;
+      context.font = '12px sans-serif';
+      const left = Math.max(0, Math.min(width - context.measureText(label).width - 8, x));
+      const top = Math.max(0, y - 20);
+      context.fillStyle = '#245ed9';
+      context.fillRect(left, top, context.measureText(label).width + 8, 18);
+      context.fillStyle = '#fff';
+      context.fillText(label, left + 4, top + 13);
+    }
+  }
+}
+
+function renderResults() {
+  const rows = prediction?.rows || [];
+  const scores = rows.map(row => row.iou).filter(value => value !== null);
+  const score = scores.length ? Math.min(...scores) : null;
+  const scoreElement = byId('score');
+  scoreElement.textContent = score === null ? '—' : score.toFixed(3);
+  scoreElement.className = 'score ' + (score === null || !reference ? '' : score >= 0.75 ? 'pass' : 'fail');
+  if (!prediction) {
+    byId('verdict').textContent = '等待摄像头帧';
+  } else if (reference) {
+    byId('verdict').textContent = score === null ? '等待当前参考的评测帧' : (score >= 0.75 ? '达到 0.75' : '低于 0.75');
+  } else {
+    byId('verdict').textContent = rows.length ? `已匹配 ${scores.length} / ${rows.length} 个预测实例` : '当前帧未识别到物体';
+  }
+  const container = byId('results');
+  container.replaceChildren();
+  if (!prediction) return;
+  const count = document.createElement('p');
+  count.textContent = `预测 ${prediction.predictions.length} 个实例`;
+  container.append(count);
+  if (!rows.length) return;
+  const table = document.createElement('table');
+  const header = table.createTHead().insertRow();
+  for (const name of [reference ? '参考类别' : '识别类别 / 参考样本', 'IoU', '置信度']) {
+    const cell = document.createElement('th');
+    cell.textContent = name;
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    const label = line.insertCell();
+    label.textContent = row.label;
+    if (!reference) {
+      const source = document.createElement(row.source ? 'a' : 'span');
+      source.className = 'reference-source';
+      source.textContent = row.source || '无可用参考';
+      if (row.source) {
+        source.href = `/api/image?id=${encodeURIComponent(row.source_id)}`;
+        source.target = '_blank';
+        source.rel = 'noopener';
+      }
+      label.append(source);
+    }
+    line.insertCell().textContent = row.iou === null ? '—' : row.iou.toFixed(3);
+    line.insertCell().textContent = row.confidence === null ? '未匹配' : row.confidence.toFixed(3);
+  }
+  container.append(table);
+}
+
+function schedule(delay = 0) {
+  clearTimeout(timer);
+  if (stream && !draft) timer = setTimeout(processFrame, delay);
+}
+
+async function processFrame() {
+  if (!stream || draft) return;
+  if (busy || video.readyState < 2 || !video.videoWidth) return schedule(interval);
+  const started = performance.now();
+  const version = epoch;
+  const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+  capture.width = Math.max(1, Math.round(video.videoWidth * scale));
+  capture.height = Math.max(1, Math.round(video.videoHeight * scale));
+  capture.getContext('2d').drawImage(video, 0, 0, capture.width, capture.height);
+  busy = true;
+  try {
+    const response = await fetch('/api/live', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({image: capture.toDataURL('image/jpeg', 0.88).split(',')[1],
+                            reference_mode: reference ? 'manual' : 'auto',
+                            reference: scaledReference(capture.width, capture.height)}),
+      signal: AbortSignal.timeout(20000)
+    });
+    const result = await response.json();
+    if (version !== epoch) return;
+    if (!response.ok && response.status !== 409) throw Error(result.error);
+    lastFrame.width = capture.width;
+    lastFrame.height = capture.height;
+    lastFrame.getContext('2d').drawImage(capture, 0, 0);
+    frameReady = true;
+    prediction = response.ok ? result : null;
+    status(response.ok ? '摄像头运行中 · 本机推理' : result.error);
+    byId('frame-info').textContent = `${capture.width} × ${capture.height}` +
+      (response.ok ? ` · 推理与评分 ${result.milliseconds} ms` : '');
+    renderFrame();
+    renderResults();
+    updateControls();
+  } catch (error) {
+    if (version === epoch) status(`当前帧处理失败：${error.message}`);
+  } finally {
+    busy = false;
+    schedule(Math.max(80, interval - (performance.now() - started)));
+  }
+}
+
+async function listDevices() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const select = byId('device');
+  const active = stream?.getVideoTracks()[0]?.getSettings().deviceId || select.value;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  select.replaceChildren(new Option('默认摄像头', ''));
+  devices.filter(device => device.kind === 'videoinput' && device.deviceId).forEach((device, index) => {
+    select.add(new Option(device.label || `摄像头 ${index + 1}`, device.deviceId));
+  });
+  if ([...select.options].some(option => option.value === active)) select.value = active;
+}
+
+function stopCamera() {
+  cameraRequest++;
+  epoch++;
+  opening = false;
+  clearTimeout(timer);
+  stream?.getTracks().forEach(track => track.stop());
+  stream = null;
+  video.srcObject = null;
+  status('摄像头已停止');
+  updateControls();
+}
+
+async function startCamera() {
+  if (opening || stream) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    status('此窗口无法访问摄像头。请在 Edge 或 Chrome 中打开本机页面。');
+    return;
+  }
+  opening = true;
+  const version = ++cameraRequest;
+  epoch++;
+  updateControls();
+  status('等待浏览器摄像头授权…');
+  try {
+    const deviceId = byId('device').value;
+    const constraints = {width: {ideal: 640}, height: {ideal: 480}};
+    if (deviceId) constraints.deviceId = {exact: deviceId};
+    const media = await navigator.mediaDevices.getUserMedia({video: constraints, audio: false});
+    if (version !== cameraRequest) {
+      media.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = media;
+    frameReady = false;
+    draft = null;
+    prediction = null;
+    preview.hidden = true;
+    byId('placeholder').hidden = false;
+    byId('placeholder').textContent = '正在处理第一帧…';
+    renderResults();
+    video.srcObject = stream;
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (stream === media) stopCamera();
+    });
+    await video.play();
+    if (version !== cameraRequest) return;
+    status('摄像头已开启，正在处理第一帧…');
+    listDevices().catch(() => {});
+    schedule();
+  } catch (error) {
+    if (version !== cameraRequest) return;
+    stopCamera();
+    const messages = {
+      NotAllowedError: '浏览器未授权摄像头。请在页面权限中允许摄像头，或在 Edge / Chrome 中打开本页。',
+      NotFoundError: '浏览器未发现摄像头。请连接设备后再开启。',
+      NotReadableError: '摄像头无法读取，可能正被另一个程序占用。'
+    };
+    status(messages[error.name] || `摄像头启动失败：${error.message}`);
+  } finally {
+    if (version === cameraRequest) opening = false;
+    updateControls();
+  }
+}
+
+function setReference(value) {
+  epoch++;
+  reference = value;
+  prediction = null;
+  byId('reference-info').textContent = value
+    ? `${value.source} · ${value.instances.length} 个参考实例。轮廓按比例放入当前画面。`
+    : '识别出类别后，对齐轮廓中心并等比缩放，选取同类中 IoU 最高的样本。';
+  byId('score-note').textContent = value
+    ? '按类别一对一匹配。未匹配的参考实例计 0，多实例时显示最低 IoU。'
+    : '自动分数表示对齐后的轮廓相似度。多实例时，大分数取已匹配实例的最低 IoU。';
+  renderFrame();
+  renderResults();
+  updateControls();
+  schedule();
+}
+
+byId('library').addEventListener('change', async event => {
+  const request = ++libraryRequest;
+  const id = event.target.value;
+  if (!id) return setReference(null);
+  try {
+    const response = await fetch(`/api/result?id=${encodeURIComponent(id)}`);
+    if (!response.ok) throw Error('无法读取所选标注');
+    const sample = await response.json();
+    if (request !== libraryRequest) return;
+    setReference({width: sample.width, height: sample.height, instances: sample.gt,
+                  source: `库标注 ${event.target.selectedOptions[0].textContent}`});
+  } catch (error) {
+    if (request === libraryRequest) status(error.message);
+  }
+});
+
+byId('draw').addEventListener('click', () => {
+  libraryRequest++;
+  epoch++;
+  clearTimeout(timer);
+  draft = [];
+  prediction = null;
+  renderFrame();
+  renderResults();
+  updateControls();
+  status('画面已定格。沿目标外边缘点选，完成后点击「应用轮廓」。');
+});
+preview.addEventListener('click', event => {
+  if (!draft) return;
+  const bounds = preview.getBoundingClientRect();
+  draft.push([(event.clientX - bounds.left) * preview.width / bounds.width,
+              (event.clientY - bounds.top) * preview.height / bounds.height]);
+  renderFrame();
+  updateControls();
+});
+byId('undo').addEventListener('click', () => {
+  draft.pop();
+  renderFrame();
+  updateControls();
+});
+byId('save').addEventListener('click', () => {
+  const area = draft.reduce((sum, [x,y], index) => {
+    const [nx,ny] = draft[(index + 1) % draft.length];
+    return sum + x * ny - nx * y;
+  }, 0);
+  if (Math.abs(area) < 2) return status('轮廓面积过小，请沿物体边缘重新选点。');
+  const instances = [{label: byId('class-name').value, polygons: [draft]}];
+  draft = null;
+  byId('library').value = '';
+  setReference({width: lastFrame.width, height: lastFrame.height, instances, source: '当前画面手绘'});
+  status(stream ? '参考轮廓已应用，正在恢复实时评测' : '参考轮廓已应用，开启摄像头后开始评测');
+});
+byId('cancel').addEventListener('click', () => {
+  draft = null;
+  renderFrame();
+  updateControls();
+  status(stream ? '摄像头运行中' : '摄像头已停止');
+  schedule();
+});
+byId('clear').addEventListener('click', () => {
+  libraryRequest++;
+  byId('library').value = '';
+  setReference(null);
+  byId('manual-controls').open = false;
+});
+byId('start').addEventListener('click', startCamera);
+byId('stop').addEventListener('click', stopCamera);
+byId('device').addEventListener('change', () => {
+  if (!stream) return;
+  stopCamera();
+  startCamera();
+});
+window.addEventListener('pagehide', stopCamera);
+listDevices().catch(() => {});
+fetch('/api/state').then(response => response.json()).then(data => {
+  const modelParts = data.model.split(/[/\\]/);
+  const model = byId('active-model');
+  model.textContent = `模型 ${modelParts.slice(-4).join('/')}`;
+  model.title = data.model;
+  for (const sample of data.samples) {
+    byId('library').add(new Option(`${sample.classes.join(' / ')} · ${sample.name}`, sample.id));
+  }
+  for (const category of data.categories) byId('class-name').add(new Option(category.label, category.label));
+  updateControls();
+}).catch(() => status('无法读取评测平台的参考库，请刷新重试。'));
+</script>
+</body>
+</html>

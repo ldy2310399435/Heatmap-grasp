@@ -1,0 +1,14 @@
+[workspace]
+name = "estun-open3d-viewer"
+version = "0.1.0"
+description = "Windows-native Open3D viewer for GraspNet results exported by WSL"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+python = "3.11.*"
+numpy = ">=1.26,<2"
+open3d = "0.19.*"
+
+[tasks]
+view = "python viewer.py"

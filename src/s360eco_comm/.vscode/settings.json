@@ -1,0 +1,8 @@
+{
+    "ros.distro": "humble",
+    "files.associations": {
+        "condition_variable": "cpp",
+        "iostream": "cpp",
+        "thread": "cpp"
+    }
+}

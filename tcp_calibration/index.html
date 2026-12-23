@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ESTUN S3-60 · 实时视觉与 TCP 标定平台</title>
+<style>
+  :root {
+    --bg: #0e131b;
+    --panel: #151c27;
+    --panel-2: #1b2432;
+    --border: #293548;
+    --text: #e6edf7;
+    --muted: #8fa0b8;
+    --accent: #3b82f6;
+    --accent-2: #60a5fa;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 13.5px; line-height: 1.5;
+  }
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    padding: 10px 18px; background: rgba(14,19,27,.95); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 700; }
+  .conn-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  }
+  .pill.safe { color: #86efac; border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.1); }
+  .pill.warn { color: #fde68a; border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.12); }
+  .pill.err { color: #fca5a5; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.12); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #4b5563; display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .dot.err { background: var(--err); }
+  .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+
+  input, select, textarea {
+    background: #0c1118; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; font-size: 12.5px; font-family: var(--mono); outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  button, .file-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer; border: 1px solid var(--border); background: var(--panel-2);
+    color: var(--text); padding: 5px 11px; border-radius: 6px; font-size: 12.5px;
+    font-weight: 600; font-family: var(--sans); transition: all .12s; white-space: nowrap;
+  }
+  button:hover:not(:disabled), .file-btn:hover { border-color: var(--accent-2); background: #233044; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #2563eb; }
+  button.success { background: #16a34a; border-color: #16a34a; color: #fff; }
+  button.success:hover:not(:disabled) { background: #15803d; }
+  button.danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.45); color: #fca5a5; }
+  button.sm, .file-btn.sm { padding: 3px 8px; font-size: 11.5px; }
+  input[type="file"] { display: none; }
+
+  .tabs {
+    display: flex; gap: 6px; padding: 10px 18px 0; border-bottom: 1px solid var(--border);
+    background: var(--bg); overflow-x: auto;
+  }
+  .tab {
+    padding: 8px 15px; border: 1px solid transparent; border-bottom: none;
+    border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font-weight: 600;
+  }
+  .tab.active {
+    background: var(--panel); border-color: var(--border); color: var(--text);
+    position: relative; top: 1px;
+  }
+
+  .container { padding: 14px 18px 40px; max-width: 1540px; margin: 0 auto; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  .grid-2 { display: grid; grid-template-columns: minmax(390px, 1.08fr) minmax(420px, 1.22fr); gap: 14px; align-items: start; }
+  .grid-live { display: grid; grid-template-columns: minmax(380px, 1.08fr) minmax(380px, 1fr); gap: 14px; margin-bottom: 14px; align-items: stretch; }
+  @media (max-width: 1080px) { .grid-2, .grid-live { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 15px; margin-bottom: 13px;
+  }
+  .grid-live .card { margin-bottom: 0; display: flex; flex-direction: column; }
+  .card-header {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    margin-bottom: 9px; padding-bottom: 7px; border-bottom: 1px solid rgba(41,53,72,.65);
+  }
+  .card-title { font-size: 14px; font-weight: 700; margin: 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .mono { font-family: var(--mono); }
+
+  .cam-box {
+    position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 360px;
+    background: #070a0f; border: 1px solid var(--border); border-radius: 8px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .cam-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cam-placeholder { color: #64748b; text-align: center; padding: 20px; font-size: 13px; }
+  .cam-overlay-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 8px; margin-top: 8px; font-size: 12px;
+  }
+  .chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .kpi .label { font-size: 11px; color: var(--muted); }
+  .kpi .val { font-family: var(--mono); font-size: 16.5px; font-weight: 700; margin-top: 1px; color: var(--text); }
+  .kpi.ok .val { color: #4ade80; }
+  .kpi.warn .val { color: #fbbf24; }
+  .kpi.err .val { color: #f87171; }
+
+  .alert {
+    padding: 7px 10px; border-radius: 7px; font-size: 12.2px; margin-bottom: 9px;
+    border: 1px solid var(--border); background: var(--panel-2);
+  }
+  .alert.info { border-color: rgba(59,130,246,.4); background: rgba(59,130,246,.1); color: #bfdbfe; }
+  .alert.warn { border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.1); color: #fde68a; }
+  .alert.err { border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.12); color: #fecaca; }
+  .alert.ok { border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.1); color: #bbf7d0; }
+
+  .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .form-grid.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .form-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .field input, .field select { width: 100%; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 9px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 7px; border-bottom: 1px solid rgba(41,53,72,.55); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; background: rgba(12,17,24,.5); position: sticky; top: 0; }
+  tr.disabled td { opacity: .42; }
+  tr.outlier td { background: rgba(239,68,68,.09); }
+  .table-wrap { max-height: 310px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+
+  canvas.viewport { width: 100%; height: 300px; display: block; background: #0a0e14; border: 1px solid var(--border); border-radius: 8px; cursor: grab; }
+  canvas.chart { width: 100%; height: 145px; display: block; background: #0a0e14; border: 1px solid var(--border); border-radius: 8px; }
+  pre.code {
+    margin: 6px 0 0; padding: 9px 11px; background: #0a0e14;
+    border: 1px solid var(--border); border-radius: 8px; font-family: var(--mono);
+    font-size: 11.5px; overflow-x: auto; color: #dbeafe; white-space: pre-wrap; word-break: break-all;
+  }
+  details summary { cursor: pointer; font-weight: 600; color: var(--accent-2); font-size: 12.8px; user-select: none; }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 100;
+    padding: 9px 14px; border-radius: 8px; background: #1e293b; border: 1px solid var(--accent);
+    color: var(--text); font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    opacity: 0; transform: translateY(10px); transition: all .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">
+    <h1>ESTUN S3-60 · 实时视觉与 TCP 标定平台</h1>
+    <span class="pill safe">只读安全模式 · 不发轨迹/IO</span>
+  </div>
+  <div class="conn-group">
+    <span class="dot" id="robDot"></span>
+    <span class="muted mono" id="robPill">机械臂未连</span>
+    <input id="robotHost" value="192.168.10.10" style="width:120px" title="工控机 IP" />
+    <input id="robotPort" value="11002" style="width:62px" title="关节状态端口(只读)" />
+    <button class="primary sm" id="btnRobConn">连机械臂</button>
+    <button class="sm" id="btnRobDisc" disabled>断开</button>
+    <span class="sep"></span>
+    <span class="dot" id="camDot"></span>
+    <span class="muted mono" id="camPill">相机未开</span>
+    <select id="camIndex" style="width:118px" title="选择摄像头索引">
+      <option value="2">相机 #2 (推荐)</option>
+      <option value="0">相机 #0</option>
+      <option value="1">相机 #1</option>
+      <option value="3">相机 #3</option>
+    </select>
+    <button class="primary sm" id="btnCamStart">开画面</button>
+    <button class="sm" id="btnCamStop" disabled>关画面</button>
+  </div>
+</div>
+
+<div class="tabs">
+  <button class="tab active" data-tab="pivot">1. 实时采集 &amp; TCP 位置标定</button>
+  <button class="tab" data-tab="hecalib" style="color:#93c5fd;">2. 实时手眼标定（Eye-in-Hand）</button>
+  <button class="tab" data-tab="orient">3. 六点法工具姿态</button>
+  <button class="tab" data-tab="handeye">4. 手眼外参换算</button>
+  <button class="tab" data-tab="task">5. 任务区标定 &amp; 验收</button>
+</div>
+
+<div class="container">
+  <div id="globalError" class="alert err" style="display:none"></div>
+
+  <!-- TAB 1 -->
+  <div class="tab-pane active" id="tab-pivot">
+    <!-- Top Live Dual Monitor Row -->
+    <div class="grid-live">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">实时摄像头画面（D435i RGB / USB）</h2>
+          <span class="muted mono" id="camMeta">未开启 · 可切换 #2 / #0</span>
+        </div>
+        <div class="cam-box">
+          <img id="camImg" alt="实时画面" style="display:none" />
+          <div id="camPlaceholder" class="cam-placeholder">
+            点击右上角 <strong>「开画面」</strong> 启动实时视频流<br />
+            <span class="muted">本机检测到 #0 与 #2 两路彩色相机；如果 #2 是笔记本内置摄像头，切到 #0 即可看到 D435i。</span>
+          </div>
+        </div>
+        <div id="camWarn" class="alert warn" style="display:none; margin-top:8px; margin-bottom:0;"></div>
+        <div class="cam-overlay-bar">
+          <div style="display:flex; gap:12px; align-items:center;">
+            <label class="chk"><input type="checkbox" id="chkCross" checked /> 十字准线</label>
+            <label class="chk"><input type="checkbox" id="chkCharuco" checked /> ChArUco 5×7 检测</label>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="muted mono" id="charucoStat">标记 0 · 角点 0</span>
+            <button class="sm" id="btnSnap" disabled>抓拍存图</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">实时机械臂状态（<code>192.168.10.10:11002</code> 只读）</h2>
+          <span class="muted mono" id="liveMeta">0 Hz · 等待连接</span>
+        </div>
+        <div id="liveWarn" class="alert warn" style="display:none"></div>
+        <div class="kpi-grid" style="grid-template-columns: repeat(3, 1fr);">
+          <div class="kpi"><div class="label">法兰 X (mm)</div><div class="val" id="liveFx">—</div></div>
+          <div class="kpi"><div class="label">法兰 Y (mm)</div><div class="val" id="liveFy">—</div></div>
+          <div class="kpi"><div class="label">法兰 Z (mm)</div><div class="val" id="liveFz">—</div></div>
+        </div>
+        <div class="kpi-grid" style="grid-template-columns: repeat(3, 1fr);">
+          <div class="kpi"><div class="label">RX (°)</div><div class="val" id="liveFr">—</div></div>
+          <div class="kpi"><div class="label">RY (°)</div><div class="val" id="liveFp">—</div></div>
+          <div class="kpi"><div class="label">RZ (°)</div><div class="val" id="liveFy2">—</div></div>
+        </div>
+        <div class="kpi-grid" style="grid-template-columns: repeat(6, 1fr);">
+          <div class="kpi"><div class="label">J1 (°)</div><div class="val" style="font-size:14px" id="lj1">—</div></div>
+          <div class="kpi"><div class="label">J2 (°)</div><div class="val" style="font-size:14px" id="lj2">—</div></div>
+          <div class="kpi"><div class="label">J3 (°)</div><div class="val" style="font-size:14px" id="lj3">—</div></div>
+          <div class="kpi"><div class="label">J4 (°)</div><div class="val" style="font-size:14px" id="lj4">—</div></div>
+          <div class="kpi"><div class="label">J5 (°)</div><div class="val" style="font-size:14px" id="lj5">—</div></div>
+          <div class="kpi"><div class="label">J6 (°)</div><div class="val" style="font-size:14px" id="lj6">—</div></div>
+        </div>
+        <div class="row-actions" style="margin-top:auto;">
+          <input id="liveLabel" placeholder="标签（如 P1）" style="width:120px" />
+          <label class="chk" style="font-size:12px"><input type="checkbox" id="chkSaveSnap" checked /> 同步保存当前图像</label>
+          <button class="success" id="btnCaptureLive" disabled style="flex:1; padding:8px 14px; font-size:13.5px;">一键采集当前实机位姿</button>
+        </div>
+        <div class="row-actions" style="margin-top:8px;">
+          <button class="sm" id="btnLoadDemo">加载演示数据体验</button>
+          <span class="muted">在工控机示教停稳后点“一键采集当前实机位姿”；也可展开下方批量粘贴或手动补录。</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Grid: Samples + Results -->
+    <div class="grid-2">
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">采样点列表 <span class="muted" id="sampleCount">(0/0)</span></h2>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <select id="savedList" style="width:155px"><option value="">-- 历史会话 --</option></select>
+              <button class="sm" id="btnLoadSession">载入</button>
+              <button class="sm primary" id="btnSaveSession">保存 JSON</button>
+              <a class="file-btn sm" href="/api/export/csv" style="text-decoration:none;">CSV</a>
+              <button class="sm danger" id="btnClearSamples">清空</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:36px">启用</th>
+                  <th>标签</th>
+                  <th>来源</th>
+                  <th>法兰 XYZ (mm)</th>
+                  <th>残差 (mm)</th>
+                  <th style="width:46px">操作</th>
+                </tr>
+              </thead>
+              <tbody id="sampleTbody">
+                <tr><td colspan="6" class="muted" style="text-align:center; padding:18px;">暂无采样点</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <details>
+            <summary>批量粘贴 / CSV·JSON 导入 / 单条手动录入</summary>
+            <div style="margin-top:10px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <span class="muted">批量粘贴（支持空格/逗号/Tab、YAML /joint_states、JSON）</span>
+                <select id="batchMode" style="width:165px">
+                  <option value="joints_deg">关节角 J1~J6 (deg)</option>
+                  <option value="joints_rad">关节角 J1~J6 (rad)</option>
+                  <option value="flange_pose">法兰位姿 (mm, deg)</option>
+                </select>
+              </div>
+              <textarea id="batchText" rows="4" style="width:100%" placeholder="P1: 12.3, -25.4, 68.2, 0.0, 47.2, 12.3"></textarea>
+              <div class="row-actions">
+                <button class="primary sm" id="btnImportBatch">解析并导入</button>
+                <label class="file-btn sm">上传文件<input type="file" id="batchFile" accept=".csv,.txt,.json,.yaml,.yml" /></label>
+              </div>
+              <hr style="border:none; border-top:1px solid var(--border); margin:12px 0;" />
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <span class="muted">单条手动录入</span>
+                <select id="manualType" style="width:165px">
+                  <option value="joints_deg">关节角 J1~J6 (deg)</option>
+                  <option value="joints_rad">关节角 J1~J6 (rad)</option>
+                  <option value="flange_pose">法兰位姿 (mm, deg)</option>
+                </select>
+              </div>
+              <div id="manualJointsBox" class="form-grid cols-6">
+                <div class="field"><label>J1</label><input id="mj1" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>J2</label><input id="mj2" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>J3</label><input id="mj3" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>J4</label><input id="mj4" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>J5</label><input id="mj5" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>J6</label><input id="mj6" type="number" step="0.01" value="0" /></div>
+              </div>
+              <div id="manualPoseBox" class="form-grid cols-6" style="display:none">
+                <div class="field"><label>X</label><input id="mpX" type="number" step="0.01" value="380" /></div>
+                <div class="field"><label>Y</label><input id="mpY" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>Z</label><input id="mpZ" type="number" step="0.01" value="340" /></div>
+                <div class="field"><label>RX</label><input id="mpR" type="number" step="0.01" value="180" /></div>
+                <div class="field"><label>RY</label><input id="mpP" type="number" step="0.01" value="0" /></div>
+                <div class="field"><label>RZ</label><input id="mpY2" type="number" step="0.01" value="0" /></div>
+              </div>
+              <div class="row-actions">
+                <input id="manualLabel" placeholder="标签" style="width:90px" />
+                <button class="success sm" id="btnAddManual">添加一条</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">各点残差分布（mm）</h2>
+            <span class="muted">勾选/取消左侧采样点可实时重算</span>
+          </div>
+          <canvas class="chart" id="resChart"></canvas>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">TCP 位置求解结果（<code>link6 → tcp</code>）</h2>
+            <span class="pill" id="qualityBadge">等待至少 4 点</span>
+          </div>
+          <div id="pivotWarnings"></div>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="label">TCP X (mm)</div><div class="val" id="resX">—</div></div>
+            <div class="kpi"><div class="label">TCP Y (mm)</div><div class="val" id="resY">—</div></div>
+            <div class="kpi"><div class="label">TCP Z (mm)</div><div class="val" id="resZ">—</div></div>
+            <div class="kpi"><div class="label">TCP 长度 (mm)</div><div class="val" id="resNorm">—</div></div>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi" id="kpiRms"><div class="label">RMS 残差 (mm)</div><div class="val" id="resRms">—</div></div>
+            <div class="kpi"><div class="label">最大残差 (mm)</div><div class="val" id="resMax">—</div></div>
+            <div class="kpi"><div class="label">矩阵条件数</div><div class="val" id="resCond">—</div></div>
+            <div class="kpi"><div class="label">最大姿态夹角</div><div class="val" id="resAng">—</div></div>
+          </div>
+          <div class="muted mono" id="resDelta" style="margin-bottom:4px;">URDF 默认 link_e: (-0.3944, -10.0000, 220.0000) mm</div>
+          <div class="muted mono" id="resWorld" style="margin-bottom:8px;">拟合尖点 P_world: —</div>
+          <div class="row-actions">
+            <button class="primary sm" id="btnSendToHandeye" disabled>一键带入“手眼无损换算”</button>
+            <button class="sm" id="btnSendToOrient" disabled>带入“六点法姿态”</button>
+            <button class="sm" id="btnCopyUrdf" disabled>复制 URDF Joint_e XML</button>
+          </div>
+          <pre class="code" id="urdfSnippet" style="display:none"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">3D 枢轴收敛 &amp; 实时机械臂（拖拽旋转 / 滚轮缩放）</h2>
+            <button class="sm" id="btnResetView">重置视角</button>
+          </div>
+          <canvas class="viewport" id="view3d"></canvas>
+          <div class="muted" style="margin-top:6px;">
+            绿色折线：11002 实时机械臂连杆；蓝点/蓝线：采样法兰 <code>link6</code> → 预测 TCP（红点 <code>P_world</code> 为交汇尖点，红线为疑似离群点）。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: Orientation -->
+  <div class="tab-pane" id="tab-orient">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">六点法工具姿态标定（可选）</h2>
+          <select id="oriConv" style="width:240px">
+            <option value="z_then_xz">+Z 指向 P1，+X 在 P0-P1-P2 面 (MoveIt 推荐)</option>
+            <option value="x_then_xy">+X 指向 P1，+Y 在 P0-P1-P2 面</option>
+          </select>
+        </div>
+        <div class="muted" style="margin-bottom:4px;"><strong>① TCP 位置偏置 (mm)</strong></div>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field"><label>X</label><input id="oriTcpX" type="number" step="0.01" value="-0.394" /></div>
+          <div class="field"><label>Y</label><input id="oriTcpY" type="number" step="0.01" value="-10.0" /></div>
+          <div class="field"><label>Z</label><input id="oriTcpZ" type="number" step="0.01" value="220.0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px;"><strong>② 参考姿态时的法兰位姿（<code>base_link → link6</code>）</strong></div>
+        <div class="form-grid cols-6" style="margin-bottom:8px;">
+          <div class="field"><label>X</label><input id="oriRefX" type="number" step="0.01" value="380" /></div>
+          <div class="field"><label>Y</label><input id="oriRefY" type="number" step="0.01" value="0" /></div>
+          <div class="field"><label>Z</label><input id="oriRefZ" type="number" step="0.01" value="340" /></div>
+          <div class="field"><label>RX (°)</label><input id="oriRefR" type="number" step="0.01" value="180" /></div>
+          <div class="field"><label>RY (°)</label><input id="oriRefP" type="number" step="0.01" value="0" /></div>
+          <div class="field"><label>RZ (°)</label><input id="oriRefY2" type="number" step="0.01" value="0" /></div>
+        </div>
+        <div class="row-actions" style="margin-top:0; margin-bottom:10px;">
+          <button class="sm" id="btnUseLiveForOri" disabled>填入当前 11002 实时法兰位姿</button>
+        </div>
+        <div class="muted" style="margin-bottom:4px;"><strong>③ P0 原点 (mm)</strong></div>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="field"><input id="oriP0x" type="number" step="0.01" value="380" /></div>
+          <div class="field"><input id="oriP0y" type="number" step="0.01" value="0" /></div>
+          <div class="field"><input id="oriP0z" type="number" step="0.01" value="120" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px;"><strong>④ P1 主轴方向点 (mm)</strong></div>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="field"><input id="oriP1x" type="number" step="0.01" value="380" /></div>
+          <div class="field"><input id="oriP1y" type="number" step="0.01" value="0" /></div>
+          <div class="field"><input id="oriP1z" type="number" step="0.01" value="20" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px;"><strong>⑤ P2 平面方向点 (mm)</strong></div>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field"><input id="oriP2x" type="number" step="0.01" value="480" /></div>
+          <div class="field"><input id="oriP2y" type="number" step="0.01" value="0" /></div>
+          <div class="field"><input id="oriP2z" type="number" step="0.01" value="120" /></div>
+        </div>
+        <button class="primary" id="btnSolveOri">求解工具姿态</button>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">求解结果：<code>T(link6 → tcp)</code></h2></div>
+        <div id="oriResultBox" class="muted">点击左侧“求解工具姿态”查看结果。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: Hand-Eye Preservation -->
+  <div class="tab-pane" id="tab-handeye">
+    <div class="alert warn">
+      <strong>防坑提醒：</strong>你已做好的手眼标定绑定的 <code>gripper_frame</code> 是 <code>link_e</code>。修改 TCP 后务必在这里做<strong>数学无损换算</strong>（无需重拍标定板），推荐把相机挂到法兰 <code>link6</code> 下。
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">输入参数</h2></div>
+        <div class="muted" style="margin-bottom:4px;"><strong>① 原手眼标定时的 <code>link6 → old_link_e</code></strong></div>
+        <div class="form-grid cols-6" style="margin-bottom:10px;">
+          <div class="field"><label>X</label><input id="heOldEx" type="number" step="0.001" value="-0.39438" /></div>
+          <div class="field"><label>Y</label><input id="heOldEy" type="number" step="0.001" value="-10" /></div>
+          <div class="field"><label>Z</label><input id="heOldEz" type="number" step="0.001" value="220" /></div>
+          <div class="field"><label>RX</label><input id="heOldEr" type="number" step="0.001" value="0" /></div>
+          <div class="field"><label>RY</label><input id="heOldEp" type="number" step="0.001" value="0" /></div>
+          <div class="field"><label>RZ</label><input id="heOldEya" type="number" step="0.001" value="0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+          <strong>② 已有手眼外参 <code>old_link_e → cam</code></strong>
+          <select id="heCamFmt" style="width:165px">
+            <option value="m_quat">xyz (m) + qx,qy,qz,qw</option>
+            <option value="mm_rpy">xyz (mm) + rpy (deg)</option>
+          </select>
+        </div>
+        <div id="heCamQuatBox" class="form-grid cols-4" style="margin-bottom:10px;">
+          <div class="field"><label>x (m)</label><input id="heCx" type="number" step="0.0001" value="0" /></div>
+          <div class="field"><label>y (m)</label><input id="heCy" type="number" step="0.0001" value="-0.06" /></div>
+          <div class="field"><label>z (m)</label><input id="heCz" type="number" step="0.0001" value="-0.15" /></div>
+          <div class="field"><label>qx</label><input id="heCqx" type="number" step="0.0001" value="0" /></div>
+          <div class="field"><label>qy</label><input id="heCqy" type="number" step="0.0001" value="0" /></div>
+          <div class="field"><label>qz</label><input id="heCqz" type="number" step="0.0001" value="0" /></div>
+          <div class="field"><label>qw</label><input id="heCqw" type="number" step="0.0001" value="1" /></div>
+        </div>
+        <div id="heCamRpyBox" class="form-grid cols-6" style="display:none; margin-bottom:10px;">
+          <div class="field"><label>X</label><input id="heCrX" type="number" step="0.01" value="0" /></div>
+          <div class="field"><label>Y</label><input id="heCrY" type="number" step="0.01" value="-60" /></div>
+          <div class="field"><label>Z</label><input id="heCrZ" type="number" step="0.01" value="-150" /></div>
+          <div class="field"><label>RX</label><input id="heCrR" type="number" step="0.01" value="0" /></div>
+          <div class="field"><label>RY</label><input id="heCrP" type="number" step="0.01" value="0" /></div>
+          <div class="field"><label>RZ</label><input id="heCrYa" type="number" step="0.01" value="0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px;"><strong>③ 新标定 TCP <code>link6 → new_tcp</code></strong></div>
+        <div class="form-grid cols-6" style="margin-bottom:10px;">
+          <div class="field"><label>X</label><input id="heNewX" type="number" step="0.001" value="-0.394" /></div>
+          <div class="field"><label>Y</label><input id="heNewY" type="number" step="0.001" value="-10" /></div>
+          <div class="field"><label>Z</label><input id="heNewZ" type="number" step="0.001" value="224.5" /></div>
+          <div class="field"><label>RX</label><input id="heNewR" type="number" step="0.001" value="0" /></div>
+          <div class="field"><label>RY</label><input id="heNewP" type="number" step="0.001" value="0" /></div>
+          <div class="field"><label>RZ</label><input id="heNewYa" type="number" step="0.001" value="0" /></div>
+        </div>
+        <button class="primary" id="btnSolveHe">计算无损换算结果</button>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">换算结果与导出命令</h2></div>
+        <div id="heResultBox" class="muted">点击左侧计算。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: Task Frame + Compare -->
+  <div class="tab-pane" id="tab-task">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">ChArUco 5×7 任务区标定（100 × 140 mm）</h2>
+          <span class="muted mono" id="tfLiveTcpText">实时 TCP: 等待连接</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field"><label>期望 X 边长 (mm)</label><input id="tfExpX" type="number" step="0.1" value="100.0" /></div>
+          <div class="field"><label>期望 Y 边长 (mm)</label><input id="tfExpY" type="number" step="0.1" value="140.0" /></div>
+          <div class="field"><label>标定板厚度 (mm)</label><input id="tfThick" type="number" step="0.1" value="0.0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+          <strong>O（左下外角 / 原点）</strong>
+          <button class="sm success" onclick="fillTaskPt('O')">读取当前实时 TCP 坐标</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="field"><label>X</label><input id="tfOx" type="number" step="0.01" value="300" /></div>
+          <div class="field"><label>Y</label><input id="tfOy" type="number" step="0.01" value="-70" /></div>
+          <div class="field"><label>Z</label><input id="tfOz" type="number" step="0.01" value="0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+          <strong>Px（右下外角 / +X 方向，100 mm）</strong>
+          <button class="sm success" onclick="fillTaskPt('X')">读取当前实时 TCP 坐标</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="field"><label>X</label><input id="tfXx" type="number" step="0.01" value="400" /></div>
+          <div class="field"><label>Y</label><input id="tfXy" type="number" step="0.01" value="-70" /></div>
+          <div class="field"><label>Z</label><input id="tfXz" type="number" step="0.01" value="0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+          <strong>Py（左上外角 / +Y 方向，140 mm）</strong>
+          <button class="sm success" onclick="fillTaskPt('Y')">读取当前实时 TCP 坐标</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="field"><label>X</label><input id="tfYx" type="number" step="0.01" value="300" /></div>
+          <div class="field"><label>Y</label><input id="tfYy" type="number" step="0.01" value="70" /></div>
+          <div class="field"><label>Z</label><input id="tfYz" type="number" step="0.01" value="0" /></div>
+        </div>
+        <div class="muted" style="margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
+          <strong>Pd（右上外角 / 校验点，可选）</strong>
+          <button class="sm success" onclick="fillTaskPt('D')">读取当前实时 TCP 坐标</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field"><label>X</label><input id="tfDx" type="number" step="0.01" placeholder="可选" /></div>
+          <div class="field"><label>Y</label><input id="tfDy" type="number" step="0.01" placeholder="可选" /></div>
+          <div class="field"><label>Z</label><input id="tfDz" type="number" step="0.01" placeholder="可选" /></div>
+        </div>
+        <button class="primary" id="btnSolveTask">计算任务区坐标系与桌面高度</button>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">任务区坐标系与几何校验报告</h2></div>
+        <div id="taskResultBox" class="muted">点击左侧计算。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">示教真值点 ↔ 视觉计算点误差对比验收</h2>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="muted">达标阈值 (mm)</span>
+          <input id="cmpThresh" type="number" step="0.5" value="5.0" style="width:72px" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <textarea id="cmpText" rows="4" style="width:100%" placeholder="O, 300.0, -70.0, 5.0, 301.2, -68.9, 6.1"></textarea>
+          <div class="row-actions"><button class="primary sm" id="btnSolveCmp">计算对点误差</button></div>
+        </div>
+        <div id="cmpResultBox" class="muted">每行填写：标签(可选), 示教X, 示教Y, 示教Z, 视觉X, 视觉Y, 视觉Z（mm）。</div>
+      </div>
+    </div>
+  </div>
+  <!-- TAB 5: Live Eye-in-Hand Calibration -->
+  <div class="tab-pane" id="tab-hecalib">
+    <div class="alert info">
+      <strong>眼在手上（Eye-in-Hand）采点要领：</strong>
+      保持桌面 <strong>ChArUco 5×7 标定板绝对不动</strong>；把机械臂抬高到离板 <strong>25~45 cm</strong>，从 <strong>15~20 个不同角度</strong>（绕 X/Y/Z 多轴显著倾斜旋转、让标定板落在画面不同位置、角点数 ≥ 12）每到位停稳 1 秒后点绿色 <strong>「采集手眼样本」</strong>。求解直接输出 <code>link6 → camera_color_optical_frame</code>（挂在法兰下，永久不受 TCP 修改影响）并自动与你刚碰出的 <code>id=8</code> 做端到端验证！
+    </div>
+    <div class="grid-2">
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">实时取景 &amp; ChArUco 检测</h2>
+            <span class="pill" id="heCornerPill">角点 0</span>
+          </div>
+          <div class="cam-box">
+            <img id="heCamImg" alt="手眼实时画面" style="display:none" />
+            <div id="heCamPlaceholder" class="cam-placeholder">请先点右上角 <strong>「开画面」</strong></div>
+          </div>
+          <div class="row-actions" style="margin-top:10px;">
+            <input id="heCapLabel" placeholder="标签（可选，如 HE1）" style="width:130px" />
+            <button class="success" id="btnHeCapture" disabled style="flex:1; padding:8px 14px; font-size:13.5px;">采集手眼样本（当前画面 + 实机位姿）</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">手眼样本列表 <span class="muted" id="heSampleCount">(0/0)</span></h2>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <select id="heMethodSel" style="width:120px">
+                <option value="PARK">PARK (推荐)</option>
+                <option value="TSAI">TSAI</option>
+                <option value="HORAUD">HORAUD</option>
+                <option value="ANDREFF">ANDREFF</option>
+                <option value="DANIILIDIS">DANIILIDIS</option>
+              </select>
+              <button class="sm primary" id="btnHeSave">保存 JSON</button>
+              <button class="sm danger" id="btnHeClear">清空</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:36px">启用</th>
+                  <th>标签</th>
+                  <th>角点</th>
+                  <th>重投影(px)</th>
+                  <th>板位置误差(mm)</th>
+                  <th>姿态(°)</th>
+                  <th style="width:46px">操作</th>
+                </tr>
+              </thead>
+              <tbody id="heSampleTbody">
+                <tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">暂无手眼样本（建议采 15~20 组）</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">手眼求解结果（<code>link6 → camera_color_optical_frame</code>）</h2>
+            <span class="pill" id="heQualityBadge">等待至少 6 组</span>
+          </div>
+          <div id="heWarnings"></div>
+          <div class="kpi-grid">
+            <div class="kpi" id="heKpiTrans"><div class="label">板位置 RMS (mm)</div><div class="val" id="heTransRms">—</div></div>
+            <div class="kpi"><div class="label">板位置最大 (mm)</div><div class="val" id="heTransMax">—</div></div>
+            <div class="kpi"><div class="label">板姿态 RMS (°)</div><div class="val" id="heRotRms">—</div></div>
+            <div class="kpi"><div class="label">内参重投影 (px)</div><div class="val" id="heIntrRms">—</div></div>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="label">cam X (mm)</div><div class="val" id="heOutX">—</div></div>
+            <div class="kpi"><div class="label">cam Y (mm)</div><div class="val" id="heOutY">—</div></div>
+            <div class="kpi"><div class="label">cam Z (mm)</div><div class="val" id="heOutZ">—</div></div>
+            <div class="kpi"><div class="label">最大姿态夹角</div><div class="val" id="heMaxAng">—</div></div>
+          </div>
+          <div class="muted mono" id="heOutRpy" style="margin-bottom:4px;">rpy (deg): —</div>
+          <div class="muted mono" id="heOutQuat" style="margin-bottom:8px;">quat (xyzw): —</div>
+          <div id="heE2eBox" class="alert info" style="display:none"></div>
+          <div class="row-actions">
+            <button class="primary sm" id="btnCopyHeTf" disabled>复制 static_transform_publisher 命令</button>
+            <button class="sm" id="btnCopyHeUrdf" disabled>复制 URDF 关节 XML</button>
+          </div>
+          <pre class="code" id="heTfCmdBox" style="display:none"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2 class="card-title">5 种 OpenCV 手眼算法横向对比</h2></div>
+          <div class="table-wrap" style="max-height:200px;">
+            <table>
+              <thead><tr><th>方法</th><th>板位置 RMS (mm)</th><th>最大 (mm)</th><th>姿态 RMS (°)</th><th>xyz (mm)</th></tr></thead>
+              <tbody id="heMethodsTbody"><tr><td colspan="5" class="muted" style="text-align:center; padding:12px;">等待求解</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let APP_STATE = null;
+let streamActive = false;
+
+function toast(msg) {
+  const el = $("toast"); el.textContent = msg; el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2200);
+}
+function showError(msg) {
+  const el = $("globalError");
+  if (!msg) { el.style.display = "none"; return; }
+  el.textContent = msg; el.style.display = "block";
+}
+async function api(url, method = "GET", body = null) {
+  const opts = { method, headers: { "Content-Type": "application/json" } };
+  if (body !== null) opts.body = JSON.stringify(body);
+  const res = await fetch(url, opts);
+  const data = await res.json();
+  if (!res.ok || data.ok === false) throw new Error(data.error || `请求失败 (${res.status})`);
+  return data;
+}
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    $(`tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "pivot") { draw3D(); drawChart(); }
+  });
+});
+
+$("manualType").addEventListener("change", (e) => {
+  const p = e.target.value === "flange_pose";
+  $("manualJointsBox").style.display = p ? "none" : "grid";
+  $("manualPoseBox").style.display = p ? "grid" : "none";
+});
+$("heCamFmt").addEventListener("change", (e) => {
+  const q = e.target.value === "m_quat";
+  $("heCamQuatBox").style.display = q ? "grid" : "none";
+  $("heCamRpyBox").style.display = q ? "none" : "grid";
+});
+
+// Robot controls
+$("btnRobConn").addEventListener("click", async () => {
+  showError("");
+  try {
+    await api("/api/robot/connect", "POST", { host: $("robotHost").value.trim(), port: Number($("robotPort").value) || 11002 });
+    toast("已发起 11002 只读连接"); await refreshState();
+  } catch (e) { showError(e.message); }
+});
+$("btnRobDisc").addEventListener("click", async () => {
+  try { await api("/api/robot/disconnect", "POST", {}); toast("已断开 11002"); await refreshState(); }
+  catch (e) { showError(e.message); }
+});
+
+// Camera controls
+$("btnCamStart").addEventListener("click", async () => {
+  showError("");
+  try {
+    const idx = Number($("camIndex").value);
+    const r = await api("/api/camera/start", "POST", { index: idx, width: 640, height: 480 });
+    streamActive = true;
+    $("camImg").src = `/api/camera/stream?t=${Date.now()}`;
+    $("camImg").style.display = "block";
+    $("camPlaceholder").style.display = "none";
+    toast(`已启动相机 #${idx}`);
+    await refreshState();
+  } catch (e) { showError(e.message); }
+});
+$("btnCamStop").addEventListener("click", async () => {
+  try {
+    await api("/api/camera/stop", "POST", {});
+    streamActive = false;
+    $("camImg").removeAttribute("src");
+    $("camImg").style.display = "none";
+    $("camPlaceholder").style.display = "block";
+    toast("已关闭相机");
+    await refreshState();
+  } catch (e) { showError(e.message); }
+});
+$("camIndex").addEventListener("change", async () => {
+  if (APP_STATE?.camera?.running) {
+    $("btnCamStart").click();
+  }
+});
+$("chkCross").addEventListener("change", (e) => api("/api/camera/options", "POST", { crosshair: e.target.checked }).catch(()=>{}));
+$("chkCharuco").addEventListener("change", (e) => api("/api/camera/options", "POST", { charuco_overlay: e.target.checked }).catch(()=>{}));
+$("btnSnap").addEventListener("click", async () => {
+  try { const r = await api("/api/camera/snapshot", "POST", { label: $("liveLabel").value.trim() || "snap" }); toast(`已保存: ${r.filename}`); }
+  catch (e) { showError(e.message); }
+});
+
+// Capture / import
+$("btnCaptureLive").addEventListener("click", async () => {
+  showError("");
+  try {
+    const r = await api("/api/samples/capture_live", "POST", {
+      label: $("liveLabel").value.trim(),
+      save_snap: $("chkSaveSnap").checked,
+    });
+    $("liveLabel").value = ""; renderState(r.state); toast("已采集实机位姿");
+  } catch (e) { showError(e.message); }
+});
+$("btnLoadDemo").addEventListener("click", async () => {
+  showError("");
+  try { renderState((await api("/api/samples/load_demo", "POST", {})).state); toast("已加载 8 个演示姿态"); }
+  catch (e) { showError(e.message); }
+});
+$("btnImportBatch").addEventListener("click", async () => {
+  showError("");
+  try {
+    const r = await api("/api/samples/import_text", "POST", { text: $("batchText").value, mode: $("batchMode").value });
+    renderState(r.state); toast(`成功导入 ${r.imported_count} 条`);
+  } catch (e) { showError(e.message); }
+});
+$("batchFile").addEventListener("change", async (e) => {
+  const f = e.target.files?.[0]; if (!f) return;
+  try {
+    const text = await f.text(); $("batchText").value = text;
+    const r = await api("/api/samples/import_text", "POST", { text, mode: $("batchMode").value });
+    renderState(r.state); toast(`已导入 ${r.imported_count} 条`);
+  } catch (err) { showError(err.message); } finally { e.target.value = ""; }
+});
+$("btnAddManual").addEventListener("click", async () => {
+  showError("");
+  const type = $("manualType").value;
+  let payload = { input_type: type, label: $("manualLabel").value.trim(), source: "manual" };
+  if (type === "flange_pose") {
+    payload.flange_pose = {
+      xyz_mm: [Number($("mpX").value), Number($("mpY").value), Number($("mpZ").value)],
+      rpy_deg: [Number($("mpR").value), Number($("mpP").value), Number($("mpY2").value)],
+    };
+  } else {
+    payload[type === "joints_rad" ? "joints_rad" : "joints_deg"] = [1,2,3,4,5,6].map((i) => Number($(`mj${i}`).value));
+  }
+  try { renderState((await api("/api/samples/add", "POST", payload)).state); $("manualLabel").value = ""; toast("已添加 1 条"); }
+  catch (e) { showError(e.message); }
+});
+$("btnClearSamples").addEventListener("click", async () => {
+  if (!confirm("确定清空所有采样点吗？")) return;
+  try { renderState((await api("/api/samples/clear", "POST", {})).state); toast("已清空"); } catch (e) { showError(e.message); }
+});
+$("btnSaveSession").addEventListener("click", async () => {
+  try { const r = await api("/api/session/save", "POST", {}); renderState(r.state); toast(`已保存: ${r.filename}`); } catch (e) { showError(e.message); }
+});
+$("btnLoadSession").addEventListener("click", async () => {
+  const fn = $("savedList").value; if (!fn) return;
+  try { renderState((await api("/api/session/load", "POST", { filename: fn })).state); toast(`已载入: ${fn}`); } catch (e) { showError(e.message); }
+});
+$("btnCopyUrdf").addEventListener("click", () => navigator.clipboard.writeText($("urdfSnippet").textContent).then(() => toast("已复制 URDF XML")));
+$("btnSendToHandeye").addEventListener("click", () => {
+  const p = APP_STATE?.pivot_result; if (!p?.ok) return;
+  $("heNewX").value = p.tcp_offset_mm[0].toFixed(3);
+  $("heNewY").value = p.tcp_offset_mm[1].toFixed(3);
+  $("heNewZ").value = p.tcp_offset_mm[2].toFixed(3);
+  document.querySelector('.tab[data-tab="handeye"]').click();
+});
+$("btnSendToOrient").addEventListener("click", () => {
+  const p = APP_STATE?.pivot_result; if (!p?.ok) return;
+  $("oriTcpX").value = p.tcp_offset_mm[0].toFixed(3);
+  $("oriTcpY").value = p.tcp_offset_mm[1].toFixed(3);
+  $("oriTcpZ").value = p.tcp_offset_mm[2].toFixed(3);
+  $("oriP0x").value = p.pivot_world_mm[0].toFixed(3);
+  $("oriP0y").value = p.pivot_world_mm[1].toFixed(3);
+  $("oriP0z").value = p.pivot_world_mm[2].toFixed(3);
+  document.querySelector('.tab[data-tab="orient"]').click();
+});
+$("btnUseLiveForOri").addEventListener("click", () => {
+  const fp = APP_STATE?.robot?.flange_pose; if (!fp) return;
+  $("oriRefX").value = fp.xyz_mm[0].toFixed(3); $("oriRefY").value = fp.xyz_mm[1].toFixed(3); $("oriRefZ").value = fp.xyz_mm[2].toFixed(3);
+  $("oriRefR").value = fp.rpy_deg[0].toFixed(3); $("oriRefP").value = fp.rpy_deg[1].toFixed(3); $("oriRefY2").value = fp.rpy_deg[2].toFixed(3);
+  toast("已填入实时法兰位姿");
+});
+
+$("btnSolveOri").addEventListener("click", async () => {
+  showError("");
+  try {
+    const res = await api("/api/solve/orientation", "POST", {
+      convention: $("oriConv").value,
+      tcp_offset_mm: [Number($("oriTcpX").value), Number($("oriTcpY").value), Number($("oriTcpZ").value)],
+      ref_flange_pose: { xyz_mm: [Number($("oriRefX").value), Number($("oriRefY").value), Number($("oriRefZ").value)], rpy_deg: [Number($("oriRefR").value), Number($("oriRefP").value), Number($("oriRefY2").value)] },
+      p_origin_mm: [Number($("oriP0x").value), Number($("oriP0y").value), Number($("oriP0z").value)],
+      p_axis1_mm: [Number($("oriP1x").value), Number($("oriP1y").value), Number($("oriP1z").value)],
+      p_axis2_mm: [Number($("oriP2x").value), Number($("oriP2y").value), Number($("oriP2z").value)],
+    });
+    const t = res.T_link6_tcp;
+    $("oriResultBox").innerHTML = `<div class="alert ok">求解成功！正交误差：<strong>${res.input_orthogonality_err_deg.toFixed(2)}°</strong></div>
+      <div class="kpi-grid"><div class="kpi"><div class="label">X (mm)</div><div class="val">${t.xyz_mm[0].toFixed(3)}</div></div><div class="kpi"><div class="label">Y (mm)</div><div class="val">${t.xyz_mm[1].toFixed(3)}</div></div><div class="kpi"><div class="label">Z (mm)</div><div class="val">${t.xyz_mm[2].toFixed(3)}</div></div></div>
+      <div class="kpi-grid"><div class="kpi"><div class="label">Roll (°)</div><div class="val">${t.rpy_deg[0].toFixed(2)}</div></div><div class="kpi"><div class="label">Pitch (°)</div><div class="val">${t.rpy_deg[1].toFixed(2)}</div></div><div class="kpi"><div class="label">Yaw (°)</div><div class="val">${t.rpy_deg[2].toFixed(2)}</div></div></div>
+      <pre class="code">&lt;joint name="Joint_e" type="fixed"&gt;\n  &lt;origin xyz="${t.xyz_m.map(x=>x.toFixed(6)).join(" ")}" rpy="${t.rpy_rad.map(x=>x.toFixed(6)).join(" ")}"/&gt;\n  &lt;parent link="link6"/&gt;\n  &lt;child link="link_e"/&gt;\n&lt;/joint&gt;</pre>`;
+  } catch (e) { showError(e.message); }
+});
+
+$("btnSolveHe").addEventListener("click", async () => {
+  showError("");
+  const fmt = $("heCamFmt").value;
+  const oldECam = fmt === "m_quat"
+    ? { xyz_m: [Number($("heCx").value), Number($("heCy").value), Number($("heCz").value)], quat_xyzw: [Number($("heCqx").value), Number($("heCqy").value), Number($("heCqz").value), Number($("heCqw").value)] }
+    : { xyz_mm: [Number($("heCrX").value), Number($("heCrY").value), Number($("heCrZ").value)], rpy_deg: [Number($("heCrR").value), Number($("heCrP").value), Number($("heCrYa").value)] };
+  try {
+    const res = await api("/api/solve/handeye_preserve", "POST", {
+      old_link6_to_e: { xyz_mm: [Number($("heOldEx").value), Number($("heOldEy").value), Number($("heOldEz").value)], rpy_deg: [Number($("heOldEr").value), Number($("heOldEp").value), Number($("heOldEya").value)] },
+      old_e_to_cam: oldECam,
+      new_link6_to_tcp: { xyz_mm: [Number($("heNewX").value), Number($("heNewY").value), Number($("heNewZ").value)], rpy_deg: [Number($("heNewR").value), Number($("heNewP").value), Number($("heNewYa").value)] },
+    });
+    const p6 = res.T_link6_cam, pt = res.T_new_tcp_cam;
+    $("heResultBox").innerHTML = `<div class="alert ok">回代验证误差：<strong>${res.round_trip_frobenius_err.toExponential(2)}</strong>（无损等价）</div>
+      <strong>方案 A（推荐）：相机挂到法兰 <code>link6</code></strong>
+      <div class="muted mono">xyz(mm)=[${p6.xyz_mm.join(", ")}] rpy(deg)=[${p6.rpy_deg.join(", ")}]</div>
+      <pre class="code">${res.recommended_tf_cmd}</pre>
+      <div style="margin-top:8px;"><strong>方案 B：相机仍挂在新的 <code>link_e</code></strong></div>
+      <pre class="code">${res.child_tf_cmd}</pre>`;
+  } catch (e) { showError(e.message); }
+});
+
+$("btnSolveTask").addEventListener("click", async () => {
+  showError("");
+  const dx = $("tfDx").value, dy = $("tfDy").value, dz = $("tfDz").value;
+  try {
+    const res = await api("/api/solve/task_frame", "POST", {
+      p_origin_mm: [Number($("tfOx").value), Number($("tfOy").value), Number($("tfOz").value)],
+      p_x_mm: [Number($("tfXx").value), Number($("tfXy").value), Number($("tfXz").value)],
+      p_y_mm: [Number($("tfYx").value), Number($("tfYy").value), Number($("tfYz").value)],
+      p_diag_mm: (dx !== "" && dy !== "" && dz !== "") ? [Number(dx), Number(dy), Number(dz)] : null,
+      expected_x_mm: Number($("tfExpX").value), expected_y_mm: Number($("tfExpY").value), board_thickness_mm: Number($("tfThick").value),
+    });
+    const t = res.T_base_task;
+    $("taskResultBox").innerHTML = (res.warnings.map((w) => `<div class="alert warn">${w}</div>`).join("") || '<div class="alert ok">几何校验通过！</div>') +
+      `<div class="kpi-grid"><div class="kpi"><div class="label">X 边长</div><div class="val">${res.length_x_mm.toFixed(2)}</div></div><div class="kpi"><div class="label">Y 边长</div><div class="val">${res.length_y_mm.toFixed(2)}</div></div><div class="kpi"><div class="label">正交误差</div><div class="val">${res.orthogonality_error_deg.toFixed(2)}°</div></div><div class="kpi ok"><div class="label">桌面 Z</div><div class="val">${res.table_z_mm.toFixed(2)}</div></div></div>` +
+      `<div class="muted mono">origin(mm): [${t.xyz_mm.join(", ")}] &nbsp; rpy(deg): [${t.rpy_deg.join(", ")}]</div>` +
+      `<pre class="code">${JSON.stringify(res.moveit_collision_box_snippet, null, 2)}</pre>`;
+  } catch (e) { showError(e.message); }
+});
+
+$("btnSolveCmp").addEventListener("click", async () => {
+  showError("");
+  const raw = $("cmpText").value.trim(); if (!raw) { showError("请填入对比点"); return; }
+  const pairs = [], floatRe = /(?<![A-Za-z0-9_])[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?![A-Za-z0-9_])/g;
+  try {
+    raw.split(/\r?\n/).forEach((line, idx) => {
+      const s = line.trim(); if (!s || s.startsWith("#")) return;
+      let label = `V${idx+1}`, rest = s;
+      const m = s.match(/^([A-Za-z\u4e00-\u9fff][A-Za-z0-9_\-\u4e00-\u9fff]*)\s*[:,\t; ]\s*(.+)$/);
+      if (m && !/^[-+]?\d/.test(m[1])) { label = m[1]; rest = m[2]; }
+      const nums = (rest.match(floatRe) || []).map(Number);
+      if (nums.length < 6) throw new Error(`第 ${idx+1} 行不足 6 个数值`);
+      pairs.push({ label, robot_mm: nums.slice(0,3), vision_mm: nums.slice(3,6) });
+    });
+    const res = await api("/api/solve/compare_points", "POST", { pairs, threshold_mm: Number($("cmpThresh").value) || 5.0 });
+    $("cmpResultBox").innerHTML = `<div class="alert ${res.passed_all?"ok":"warn"}">RMS: <strong>${res.rms_error_mm.toFixed(3)} mm</strong> | 最大: <strong>${res.max_error_mm.toFixed(3)} mm</strong> | 系统偏置: [${res.mean_bias_xyz_mm.join(", ")}] mm</div>` +
+      `<div class="table-wrap" style="max-height:170px;"><table><thead><tr><th>标签</th><th>ΔXYZ (mm)</th><th>3D 误差</th><th>判定</th></tr></thead><tbody>` +
+      res.items.map((it) => `<tr class="${it.passed?"":"outlier"}"><td>${it.label}</td><td class="mono">${it.diff_xyz_mm.join(", ")}</td><td class="mono">${it.error_mm.toFixed(3)}</td><td>${it.passed?"通过":"超差"}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  } catch (e) { showError(e.message); }
+});
+
+function renderState(st) {
+  APP_STATE = st;
+  const r = st.robot, c = st.camera;
+
+  // Robot UI
+  $("robDot").className = "dot " + (r.has_fresh_frame ? "ok" : r.connected ? "warn" : r.last_error ? "err" : "");
+  $("robPill").textContent = r.has_fresh_frame ? `机械臂 ${r.hz}Hz` : r.connected ? "已连·无帧" : "机械臂未连";
+  $("btnRobConn").disabled = r.running;
+  $("btnRobDisc").disabled = !r.running;
+  $("btnCaptureLive").disabled = !r.has_fresh_frame;
+  $("btnUseLiveForOri").disabled = !r.has_fresh_frame;
+  $("liveMeta").textContent = r.has_fresh_frame ? `${r.hz} Hz · ${r.frames} 帧 · age ${r.age_s}s` : (r.connected ? "等待 60 字节关节帧..." : "未连接");
+  if (r.last_error) { $("liveWarn").style.display = "block"; $("liveWarn").textContent = r.last_error; }
+  else { $("liveWarn").style.display = "none"; }
+
+  if (r.flange_pose) {
+    $("liveFx").textContent = r.flange_pose.xyz_mm[0].toFixed(2);
+    $("liveFy").textContent = r.flange_pose.xyz_mm[1].toFixed(2);
+    $("liveFz").textContent = r.flange_pose.xyz_mm[2].toFixed(2);
+    $("liveFr").textContent = r.flange_pose.rpy_deg[0].toFixed(1);
+    $("liveFp").textContent = r.flange_pose.rpy_deg[1].toFixed(1);
+    $("liveFy2").textContent = r.flange_pose.rpy_deg[2].toFixed(1);
+    for (let i = 0; i < 6; i++) $(`lj${i+1}`).textContent = r.joints_deg[i].toFixed(2);
+    const tcpNow = currentTcpWorldMm();
+    if (tcpNow && $("tfLiveTcpText")) {
+      $("tfLiveTcpText").textContent = `实时 TCP (mm): [${tcpNow.map(v=>v.toFixed(1)).join(", ")}]`;
+    }
+  } else {
+    ["liveFx","liveFy","liveFz","liveFr","liveFp","liveFy2","lj1","lj2","lj3","lj4","lj5","lj6"].forEach((id)=>$(id).textContent="—");
+  }
+
+  // Camera UI
+  $("camDot").className = "dot " + (c.has_frame ? "ok" : c.running ? "warn" : c.last_error ? "err" : "");
+  $("camPill").textContent = c.has_frame ? `相机 ${c.fps}fps` : c.running ? "打开中..." : "相机未开";
+  $("camMeta").textContent = c.has_frame ? `#${c.index} · ${c.width}×${c.height} · ${c.fps} fps` : (c.running ? "正在连接摄像头..." : "未开启 · 可切换 #2 / #0");
+  $("charucoStat").textContent = `标记 ${c.detected_markers} · 角点 ${c.detected_corners}`;
+  $("btnCamStart").disabled = c.running;
+  $("btnCamStop").disabled = !c.running;
+  $("btnSnap").disabled = !c.has_frame;
+  if (c.last_error) { $("camWarn").style.display = "block"; $("camWarn").textContent = c.last_error; }
+  else { $("camWarn").style.display = "none"; }
+  if (c.running && !streamActive) {
+    streamActive = true;
+    const url = `/api/camera/stream?t=${Date.now()}`;
+    $("camImg").src = url;
+    $("camImg").style.display = "block";
+    $("camPlaceholder").style.display = "none";
+    $("heCamImg").src = url;
+    $("heCamImg").style.display = "block";
+    $("heCamPlaceholder").style.display = "none";
+  }
+  if (!c.running && streamActive) {
+    streamActive = false;
+    ["camImg", "heCamImg"].forEach((id) => { $(id).removeAttribute("src"); $(id).style.display = "none"; });
+    $("camPlaceholder").style.display = "block";
+    $("heCamPlaceholder").style.display = "block";
+  }
+  $("heCornerPill").className = "pill " + (c.detected_corners >= 12 ? "safe" : c.detected_corners >= 8 ? "warn" : "");
+  $("heCornerPill").textContent = `标记 ${c.detected_markers} · 角点 ${c.detected_corners}`;
+  $("btnHeCapture").disabled = !(r.has_fresh_frame && c.has_frame && c.detected_corners >= 8);
+
+  // Sessions
+  const sel = $("savedList"), prev = sel.value;
+  sel.innerHTML = `<option value="">-- 历史会话 (${st.saved_sessions.length}) --</option>` + st.saved_sessions.map((f) => `<option value="${f}">${f}</option>`).join("");
+  if (st.saved_sessions.includes(prev)) sel.value = prev;
+
+  // Pivot
+  const p = st.pivot_result;
+  const errMap = {}, outMap = {};
+  if (p?.ok && p.per_sample) p.per_sample.forEach((ps) => { errMap[ps.id] = ps.error_mm; outMap[ps.id] = ps.is_outlier; });
+  $("sampleCount").textContent = `(${st.samples.filter(s=>s.enabled!==false).length}/${st.samples.length})`;
+  const tbody = $("sampleTbody");
+  if (!st.samples.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center; padding:18px;">暂无采样点</td></tr>`;
+  } else {
+    tbody.innerHTML = st.samples.map((s) => {
+      const f = s.resolved_flange.xyz_mm.map((x)=>x.toFixed(1)).join(", ");
+      const err = errMap[s.id], isOut = !!outMap[s.id];
+      const errHtml = err === undefined ? "—" : `<span class="mono" style="color:${isOut?"#f87171":err>1.5?"#fbbf24":"#4ade80"}">${err.toFixed(3)}${isOut?" !":""}</span>`;
+      const src = s.source === "live_11002" ? "实机" : s.source === "demo" ? "演示" : s.source === "import" ? "导入" : "录入";
+      return `<tr class="${s.enabled===false?"disabled":""} ${isOut?"outlier":""}">
+        <td><input type="checkbox" style="width:auto" ${s.enabled!==false?"checked":""} onchange="toggleSample(${s.id}, this.checked)"/></td>
+        <td><strong>${s.label}</strong></td><td class="muted">${src}</td><td class="mono">${f}</td><td>${errHtml}</td>
+        <td><button class="sm danger" onclick="deleteSample(${s.id})">删</button></td></tr>`;
+    }).join("");
+  }
+
+  if (p?.ok) {
+    $("resX").textContent = p.tcp_offset_mm[0].toFixed(3);
+    $("resY").textContent = p.tcp_offset_mm[1].toFixed(3);
+    $("resZ").textContent = p.tcp_offset_mm[2].toFixed(3);
+    $("resNorm").textContent = p.tcp_norm_mm.toFixed(2);
+    $("resRms").textContent = p.rms_error_mm.toFixed(3);
+    $("resMax").textContent = p.max_error_mm.toFixed(3);
+    $("resCond").textContent = p.condition_number ?? "∞";
+    $("resAng").textContent = p.max_pair_angle_deg.toFixed(1) + "°";
+    const qb = $("qualityBadge");
+    qb.className = "pill " + (p.quality==="excellent"?"safe":p.quality==="good"?"warn":"err");
+    qb.textContent = p.quality==="excellent"?"精度优秀":p.quality==="good"?"可用":"需改进";
+    $("kpiRms").className = "kpi " + (p.rms_error_mm<=0.8?"ok":p.rms_error_mm<=1.8?"warn":"err");
+    $("resDelta").textContent = `相对 URDF link_e 偏差 (mm): ΔX=${p.delta_vs_default_link_e_mm[0]>=0?"+":""}${p.delta_vs_default_link_e_mm[0].toFixed(3)}, ΔY=${p.delta_vs_default_link_e_mm[1]>=0?"+":""}${p.delta_vs_default_link_e_mm[1].toFixed(3)}, ΔZ=${p.delta_vs_default_link_e_mm[2]>=0?"+":""}${p.delta_vs_default_link_e_mm[2].toFixed(3)}`;
+    $("resWorld").textContent = `拟合尖点 P_world (base_link, mm): [${p.pivot_world_mm.map(x=>x.toFixed(3)).join(", ")}]`;
+    $("pivotWarnings").innerHTML = p.warnings.map((w)=>`<div class="alert warn">${w}</div>`).join("");
+    $("btnSendToHandeye").disabled = false; $("btnSendToOrient").disabled = false; $("btnCopyUrdf").disabled = false;
+    $("urdfSnippet").style.display = "block";
+    $("urdfSnippet").textContent = `<joint name="Joint_e" type="fixed">\n  <origin xyz="${p.tcp_offset_m.map(v=>v.toFixed(6)).join(" ")}" rpy="0 0 0"/>\n  <parent link="link6"/>\n  <child link="link_e"/>\n</joint>`;
+  } else {
+    ["resX","resY","resZ","resNorm","resRms","resMax","resCond","resAng"].forEach((id)=>$(id).textContent="—");
+    $("qualityBadge").className = "pill"; $("qualityBadge").textContent = "等待至少 4 点"; $("kpiRms").className = "kpi";
+    $("pivotWarnings").innerHTML = p?.error ? `<div class="alert info">${p.error}</div>` : "";
+    $("btnSendToHandeye").disabled = true; $("btnSendToOrient").disabled = true; $("btnCopyUrdf").disabled = true;
+    $("urdfSnippet").style.display = "none";
+  }
+  draw3D(); drawChart();
+
+  // Hand-Eye tab rendering
+  const he = st.handeye;
+  if (he) {
+    const hs = he.samples || [];
+    const hr = he.result;
+    $("heSampleCount").textContent = `(${hs.filter(x=>x.enabled!==false).length}/${hs.length})`;
+    if ($("heMethodSel").value !== he.method) $("heMethodSel").value = he.method;
+    const psMap = {};
+    if (hr?.ok && hr.per_sample) hr.per_sample.forEach((x) => { psMap[x.id] = x; });
+    const htbody = $("heSampleTbody");
+    if (!hs.length) {
+      htbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">暂无手眼样本（建议采 15~20 组）</td></tr>`;
+    } else {
+      htbody.innerHTML = hs.map((s) => {
+        const ps = psMap[s.id];
+        const isOut = !!ps?.is_outlier;
+        return `<tr class="${s.enabled===false?"disabled":""} ${isOut?"outlier":""}">
+          <td><input type="checkbox" style="width:auto" ${s.enabled!==false?"checked":""} onchange="toggleHeSample(${s.id}, this.checked)"/></td>
+          <td><strong>${s.label}</strong></td>
+          <td class="mono">${s.corner_count}</td>
+          <td class="mono">${ps ? ps.reproj_px.toFixed(2) : "—"}</td>
+          <td class="mono" style="color:${!ps?"inherit":isOut?"#f87171":ps.board_trans_err_mm>6?"#fbbf24":"#4ade80"}">${ps ? ps.board_trans_err_mm.toFixed(2) + (isOut?" !":"") : "—"}</td>
+          <td class="mono">${ps ? ps.board_rot_err_deg.toFixed(2) : "—"}</td>
+          <td><button class="sm danger" onclick="deleteHeSample(${s.id})">删</button></td></tr>`;
+      }).join("");
+    }
+    if (hr?.ok) {
+      $("heTransRms").textContent = hr.board_trans_rms_mm.toFixed(2);
+      $("heTransMax").textContent = hr.board_trans_max_mm.toFixed(2);
+      $("heRotRms").textContent = hr.board_rot_rms_deg.toFixed(2);
+      $("heIntrRms").textContent = hr.intrinsics.rms_px != null ? hr.intrinsics.rms_px.toFixed(2) : "—";
+      $("heOutX").textContent = hr.T_link6_cam.xyz_mm[0].toFixed(2);
+      $("heOutY").textContent = hr.T_link6_cam.xyz_mm[1].toFixed(2);
+      $("heOutZ").textContent = hr.T_link6_cam.xyz_mm[2].toFixed(2);
+      $("heMaxAng").textContent = hr.max_pair_angle_deg.toFixed(1) + "°";
+      $("heOutRpy").textContent = `rpy (deg): [${hr.T_link6_cam.rpy_deg.join(", ")}]`;
+      $("heOutQuat").textContent = `quat (xyzw): [${hr.T_link6_cam.quat_xyzw.join(", ")}]`;
+      const hqb = $("heQualityBadge");
+      hqb.className = "pill " + (hr.quality==="excellent"?"safe":hr.quality==="good"?"warn":"err");
+      hqb.textContent = hr.quality==="excellent"?"精度优秀":hr.quality==="good"?"可用":"需补采";
+      $("heKpiTrans").className = "kpi " + (hr.board_trans_rms_mm<=3.5?"ok":hr.board_trans_rms_mm<=7?"warn":"err");
+      $("heWarnings").innerHTML = (hr.warnings || []).map((w) => `<div class="alert warn">${w}</div>`).join("");
+      $("btnCopyHeTf").disabled = false; $("btnCopyHeUrdf").disabled = false;
+      $("heTfCmdBox").style.display = "block";
+      $("heTfCmdBox").textContent = hr.tf_cmd;
+      if (hr.e2e_id8_check && hr.e2e_id8_check.error_3d_mm != null) {
+        const e2e = hr.e2e_id8_check;
+        $("heE2eBox").style.display = "block";
+        $("heE2eBox").className = "alert " + (e2e.error_3d_mm <= 6.0 ? "ok" : "warn");
+        $("heE2eBox").innerHTML = `<strong>端到端真值验收（marker id=8）：</strong>视觉预测 [${e2e.vision_id8_base_mm.join(", ")}] vs TCP 实触 [${e2e.touched_id8_base_mm.join(", ")}] → <strong>3D 总误差 ${e2e.error_3d_mm.toFixed(2)} mm</strong>（ΔXYZ: [${e2e.error_xyz_mm.join(", ")}] mm）`;
+      } else {
+        $("heE2eBox").style.display = "none";
+      }
+      const mrows = Object.entries(hr.methods || {}).map(([name, m]) => {
+        if (!m.ok) return `<tr><td>${name}</td><td colspan="4" class="muted">失败</td></tr>`;
+        const hi = name === hr.method ? ' style="background:rgba(59,130,246,.14)"' : "";
+        return `<tr${hi}><td><strong>${name}</strong></td><td class="mono">${m.board_trans_rms_mm.toFixed(2)}</td><td class="mono">${m.board_trans_max_mm.toFixed(2)}</td><td class="mono">${m.board_rot_rms_deg.toFixed(2)}</td><td class="mono">${m.T_link6_cam.xyz_mm.map(v=>v.toFixed(1)).join(", ")}</td></tr>`;
+      }).join("");
+      $("heMethodsTbody").innerHTML = mrows;
+    } else {
+      ["heTransRms","heTransMax","heRotRms","heIntrRms","heOutX","heOutY","heOutZ","heMaxAng"].forEach((id)=>$(id).textContent="—");
+      $("heQualityBadge").className = "pill"; $("heQualityBadge").textContent = `已采 ${hs.length} 组 (≥6可算)`;
+      $("heKpiTrans").className = "kpi";
+      $("heWarnings").innerHTML = hr?.error ? `<div class="alert info">${hr.error}</div>` : "";
+      $("btnCopyHeTf").disabled = true; $("btnCopyHeUrdf").disabled = true;
+      $("heTfCmdBox").style.display = "none"; $("heE2eBox").style.display = "none";
+      $("heMethodsTbody").innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding:12px;">等待至少 6 组样本</td></tr>`;
+    }
+  }
+}
+
+$("btnHeCapture").addEventListener("click", async () => {
+  showError("");
+  try {
+    const r = await api("/api/handeye/capture", "POST", { label: $("heCapLabel").value.trim() });
+    $("heCapLabel").value = ""; renderState(r.state); toast("已采集 1 组手眼样本");
+  } catch (e) { showError(e.message); }
+});
+$("heMethodSel").addEventListener("change", async (e) => {
+  try { renderState((await api("/api/handeye/solve", "POST", { method: e.target.value })).state); } catch (err) { showError(err.message); }
+});
+$("btnHeSave").addEventListener("click", async () => {
+  try { const r = await api("/api/handeye/save", "POST", {}); toast(`已保存: ${r.filename}`); } catch (e) { showError(e.message); }
+});
+$("btnHeClear").addEventListener("click", async () => {
+  if (!confirm("确定清空所有手眼样本吗？")) return;
+  try { renderState((await api("/api/handeye/clear", "POST", {})).state); toast("已清空手眼样本"); } catch (e) { showError(e.message); }
+});
+$("btnCopyHeTf").addEventListener("click", () => {
+  const cmd = APP_STATE?.handeye?.result?.tf_cmd; if (cmd) navigator.clipboard.writeText(cmd).then(() => toast("已复制 TF 命令"));
+});
+$("btnCopyHeUrdf").addEventListener("click", () => {
+  const xml = APP_STATE?.handeye?.result?.urdf_xml; if (xml) navigator.clipboard.writeText(xml).then(() => toast("已复制 URDF XML"));
+});
+window.toggleHeSample = async (id, enabled) => {
+  try { renderState((await api("/api/handeye/update", "POST", { id, enabled })).state); } catch (e) { showError(e.message); }
+};
+window.deleteHeSample = async (id) => {
+  try { renderState((await api("/api/handeye/delete", "POST", { id })).state); } catch (e) { showError(e.message); }
+};
+
+function currentTcpWorldMm() {
+  const fp = APP_STATE?.robot?.flange_pose;
+  if (!fp?.matrix) return null;
+  const tcp = APP_STATE?.pivot_result?.ok
+    ? APP_STATE.pivot_result.tcp_offset_m
+    : [-0.00039438, -0.01, 0.22];
+  const M = fp.matrix;
+  const x = (M[0][0]*tcp[0] + M[0][1]*tcp[1] + M[0][2]*tcp[2] + M[0][3]) * 1000.0;
+  const y = (M[1][0]*tcp[0] + M[1][1]*tcp[1] + M[1][2]*tcp[2] + M[1][3]) * 1000.0;
+  const z = (M[2][0]*tcp[0] + M[2][1]*tcp[1] + M[2][2]*tcp[2] + M[2][3]) * 1000.0;
+  return [x, y, z];
+}
+
+window.fillTaskPt = (tag) => {
+  const pt = currentTcpWorldMm();
+  if (!pt) { showError("当前未收到实时机械臂位姿，请确认桥接在线"); return; }
+  $(`tf${tag}x`).value = pt[0].toFixed(2);
+  $(`tf${tag}y`).value = pt[1].toFixed(2);
+  $(`tf${tag}z`).value = pt[2].toFixed(2);
+  toast(`已用当前新 TCP 填入 ${tag}: [${pt.map(v=>v.toFixed(1)).join(", ")}] mm`);
+};
+
+window.toggleSample = async (id, enabled) => {
+  try { renderState((await api("/api/samples/update", "POST", { id, enabled })).state); } catch (e) { showError(e.message); }
+};
+window.deleteSample = async (id) => {
+  try { renderState((await api("/api/samples/delete", "POST", { id })).state); } catch (e) { showError(e.message); }
+};
+async function refreshState() { try { renderState(await api("/api/state")); } catch (_) {} }
+
+let camYaw = 0.72, camPitch = 0.42, camZoom = 0.55, dragging = false, lastX = 0, lastY = 0;
+const c3d = $("view3d");
+c3d.addEventListener("mousedown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener("mouseup", () => dragging = false);
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  camYaw += (e.clientX - lastX) * 0.01;
+  camPitch = Math.max(-1.4, Math.min(1.4, camPitch + (e.clientY - lastY) * 0.01));
+  lastX = e.clientX; lastY = e.clientY; draw3D();
+});
+c3d.addEventListener("wheel", (e) => { e.preventDefault(); camZoom = Math.max(0.2, Math.min(2.8, camZoom * (e.deltaY < 0 ? 1.12 : 0.89))); draw3D(); }, { passive: false });
+$("btnResetView").addEventListener("click", () => { camYaw = 0.72; camPitch = 0.42; camZoom = 0.55; draw3D(); });
+
+function draw3D() {
+  const rect = c3d.getBoundingClientRect(); if (rect.width < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  c3d.width = Math.round(rect.width * dpr); c3d.height = Math.round(rect.height * dpr);
+  const ctx = c3d.getContext("2d"); ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+  ctx.fillStyle = "#0a0e14"; ctx.fillRect(0, 0, W, H);
+  const p = APP_STATE?.pivot_result, center = p?.ok ? p.pivot_world_mm : [250, 0, 220];
+  const cy = Math.cos(camYaw), sy = Math.sin(camYaw), cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const proj = (pt) => {
+    const x = pt[0]-center[0], y = pt[1]-center[1], z = pt[2]-center[2];
+    const xr = -sy*x + cy*y, yr = -cy*x - sy*y;
+    return [W/2 + xr*camZoom, H/2 - (sp*yr + cp*z)*camZoom];
+  };
+  ctx.strokeStyle = "rgba(41,53,72,0.5)"; ctx.lineWidth = 1;
+  for (let g = -300; g <= 600; g += 150) { const a=proj([g,-450,0]), b=proj([g,450,0]); ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); }
+  for (let g = -450; g <= 450; g += 150) { const a=proj([-300,g,0]), b=proj([600,g,0]); ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); }
+  const axis=(end,col,lbl)=>{const a=proj([0,0,0]),b=proj(end);ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();ctx.fillStyle=col;ctx.font="11px monospace";ctx.fillText(lbl,b[0]+4,b[1]+4);};
+  axis([120,0,0],"#ef4444","+X"); axis([0,120,0],"#22c55e","+Y"); axis([0,0,120],"#3b82f6","+Z");
+
+  const links = APP_STATE?.robot?.links_mm;
+  if (links && links.length > 1) {
+    ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 3; ctx.beginPath();
+    links.forEach((lk, i) => { const q = proj(lk.xyz_mm); if (i===0) ctx.moveTo(q[0],q[1]); else ctx.lineTo(q[0],q[1]); });
+    ctx.stroke();
+    links.forEach((lk) => { const q = proj(lk.xyz_mm); ctx.fillStyle = "#86efac"; ctx.beginPath(); ctx.arc(q[0],q[1],3.5,0,Math.PI*2); ctx.fill(); });
+  }
+  if (p?.ok && p.per_sample) {
+    p.per_sample.forEach((ps) => {
+      const a = proj(ps.flange_xyz_mm), b = proj(ps.tcp_world_mm);
+      ctx.strokeStyle = ps.is_outlier ? "rgba(239,68,68,.88)" : "rgba(96,165,250,.78)";
+      ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+      ctx.fillStyle = ps.is_outlier ? "#fca5a5" : "#93c5fd"; ctx.beginPath(); ctx.arc(a[0],a[1],4,0,Math.PI*2); ctx.fill();
+      ctx.font = "10.5px monospace"; ctx.fillText(ps.label, a[0]+6, a[1]-4);
+    });
+    const pw = proj(p.pivot_world_mm); ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(pw[0],pw[1],5.5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#fecaca"; ctx.font = "bold 11.5px monospace"; ctx.fillText("P_world", pw[0]+8, pw[1]+4);
+  }
+}
+
+function drawChart() {
+  const c = $("resChart"), rect = c.getBoundingClientRect(); if (rect.width < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(rect.width * dpr); c.height = Math.round(rect.height * dpr);
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height; ctx.fillStyle = "#0a0e14"; ctx.fillRect(0, 0, W, H);
+  const p = APP_STATE?.pivot_result;
+  if (!p?.ok || !p.per_sample?.length) {
+    ctx.fillStyle = "#64748b"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("等待至少 4 个有效点以显示残差图", W/2, H/2); ctx.textAlign = "left"; return;
+  }
+  const items = p.per_sample, maxV = Math.max(2.0, p.max_error_mm*1.25, p.outlier_threshold_mm*1.15);
+  const padL=38, padR=16, padT=18, padB=26, cw=W-padL-padR, ch=H-padT-padB;
+  const ty = padT + ch * (1 - p.outlier_threshold_mm / maxV);
+  ctx.strokeStyle = "rgba(245,158,11,.75)"; ctx.setLineDash([4,4]);
+  ctx.beginPath(); ctx.moveTo(padL,ty); ctx.lineTo(W-padR,ty); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#fbbf24"; ctx.font = "10px monospace"; ctx.fillText(`离群阈值 ${p.outlier_threshold_mm.toFixed(1)}mm`, padL+4, ty-4);
+  const bw = Math.min(44, cw / items.length * 0.62);
+  items.forEach((it, i) => {
+    const cx = padL + (i + 0.5) * (cw / items.length), bh = (it.error_mm / maxV) * ch;
+    ctx.fillStyle = it.is_outlier ? "#ef4444" : it.error_mm > 1.5 ? "#f59e0b" : "#22c55e";
+    ctx.fillRect(cx - bw/2, padT + ch - bh, bw, bh);
+    ctx.fillStyle = "#cbd5e1"; ctx.font = "10px monospace"; ctx.textAlign = "center";
+    ctx.fillText(it.label, cx, H-8); ctx.fillText(it.error_mm.toFixed(2), cx, padT+ch-bh-4);
+  });
+  ctx.textAlign = "left";
+}
+
+refreshState();
+setInterval(() => {
+  if (!document.hidden) refreshState();
+}, 750);
+window.addEventListener("resize", () => { draw3D(); drawChart(); });
+</script>
+</body>
+</html>

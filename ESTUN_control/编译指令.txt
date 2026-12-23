@@ -1,0 +1,1 @@
+g++ -o test.out main.cpp roscomm.h roscomm.cpp axis.cpp axis.h general_6s.cpp general_6s.h struct_define.h libethercat.a -lrt -lpthread -std=c++11

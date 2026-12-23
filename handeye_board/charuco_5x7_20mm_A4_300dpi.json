@@ -1,0 +1,13 @@
+{
+  "image": "charuco_5x7_20mm_A4_300dpi.png",
+  "page": "A4 portrait",
+  "dpi": 300,
+  "squares_x": 5,
+  "squares_y": 7,
+  "square_length_mm": 20.0,
+  "marker_length_mm": 15.0,
+  "board_width_mm": 100.0,
+  "board_height_mm": 140.0,
+  "dictionary": "DICT_5X5_1000",
+  "print_instruction": "Print at 100% / actual size; disable fit-to-page and measure a square."
+}

@@ -1,0 +1,23 @@
+moveit_setup_assistant_config:
+  urdf:
+    package: s360eco_description
+    relative_path: urdf/xacro/s360eco.xacro
+  srdf:
+    relative_path: config/s360eco.srdf
+  package_settings:
+    author_name: cc
+    author_email: 220242253@seu.edu.cn
+    generated_timestamp: 1751186256
+  control_xacro:
+    command:
+      - position
+    state:
+      - position
+  modified_urdf:
+    xacros:
+      - control_xacro
+  control_xacro:
+    command:
+      - position
+    state:
+      - position

@@ -1,0 +1,38 @@
+# ROS 2 build artifacts
+build/
+install/
+log/
+_legacy_build_artifacts/
+
+# Python caches & logs
+__pycache__/
+*.pyc
+*.pyo
+*.log
+
+# Large binary weights, archives & raw image datasets
+*.pt
+*.pth
+*.tar
+*.7z
+*.zip
+*.onnx
+*.engine
+*.bag
+*.db3
+realsense_checkpoint
+Graspnet/models/
+Graspnet/source/
+Graspnet/results/
+yoloPT/
+yoloPT(czx)/
+11.8/
+yolo2/
+yoloo/
+YOLO*/
+tcp_calibration/snapshots/
+
+# Large third-party / compiled binaries in ESTUN_control
+ESTUN_control/eigen/
+ESTUN_control/test.out
+ESTUN_control/libethercat.a

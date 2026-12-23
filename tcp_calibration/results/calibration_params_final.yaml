@@ -1,0 +1,35 @@
+# ESTUN S3-60 Calibration Parameters (2026-12-21)
+frames:
+  base_frame: base_link
+  flange_frame: link6
+  tcp_frame: link_e
+  camera_frame: camera_color_optical_frame
+  task_frame: task_frame
+
+tcp_link6_to_link_e:
+  xyz_m: [0.028200, 0.008340, 0.256270]
+  rpy_rad: [0.0, 0.0, 0.0]
+  rms_error_mm: 3.220
+
+handeye_link6_to_camera:
+  method: PARK
+  xyz_m: [-0.0454512, -0.0215481, 0.1744839]
+  rpy_rad: [0.0324851, 0.0702894, 1.6465938]
+  quat_xyzw: [-0.0147316, 0.0357878, 0.7324535, 0.6797161]
+  board_trans_rms_mm: 11.196
+  board_rot_rms_deg: 1.819
+
+camera_intrinsics_640x480:
+  fx: 606.800
+  fy: 607.085
+  cx: 324.093
+  cy: 239.823
+  dist_coeffs: [0.056531, 0.427014, 0.000002, -0.000361, -1.934084]
+
+task_area_base_to_task:
+  board_thickness_mm: 6.0
+  origin_m: [-0.14957, 0.49611, -0.03977]
+  rpy_deg: [3.9251, 0.3281, -1.8488]
+  table_z_avg_m: -0.041915
+  safe_grasp_z_min_m: -0.033
+  planarity_error_mm: -0.441

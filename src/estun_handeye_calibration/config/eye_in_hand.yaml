@@ -1,0 +1,30 @@
+estun_handeye_calibration:
+  ros__parameters:
+    base_frame: "base_link"
+    gripper_frame: "link_e"
+    camera_frame: "camera_color_optical_frame"
+    image_topic: "/camera/camera/color/image_raw"
+    camera_info_topic: "/camera/camera/color/camera_info"
+    debug_image_topic: "/estun/handeye/debug_image"
+
+    dictionary: "DICT_5X5_1000"
+    squares_x: 5
+    squares_y: 7
+    square_length_m: 0.020
+    marker_length_m: 0.015
+    min_charuco_corners: 12
+    max_reprojection_error_px: 1.5
+    max_detection_age_s: 0.5
+
+    min_sample_translation_m: 0.015
+    min_sample_rotation_deg: 8.0
+    max_capture_motion_mm: 1.0
+    max_capture_motion_deg: 0.5
+    minimum_samples: 12
+    preferred_method: "PARK"
+
+    max_solution_translation_rms_mm: 10.0
+    max_solution_rotation_rms_deg: 2.0
+    session_root: "~/ESTUN_ros_ws/handeye_data"
+    session_name: ""
+    publish_result_tf: false

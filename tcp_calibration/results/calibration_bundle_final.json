@@ -1,0 +1,287 @@
+{
+  "generated_at": "2026-12-21T19:25:40",
+  "robot": "ESTUN S3-60 Eco",
+  "gripper": "Z-EFG-C50",
+  "camera": "Intel RealSense D435i (640x480 RGB)",
+  "frames": {
+    "base_frame": "base_link",
+    "flange_frame": "link6",
+    "tcp_frame": "link_e",
+    "camera_frame": "camera_color_optical_frame",
+    "task_frame": "task_frame"
+  },
+  "tcp_calibration": {
+    "source_file": "tcp_6pts_real.json",
+    "recommended_5pt_no_P1": {
+      "xyz_m": [
+        0.028198,
+        0.0083446,
+        0.2562658
+      ],
+      "xyz_mm": [
+        28.198,
+        8.3446,
+        256.2658
+      ],
+      "rpy_rad": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rms_error_mm": 3.2199,
+      "condition_number": 12.907
+    },
+    "all_6pt": {
+      "xyz_m": [
+        0.0263234,
+        0.0099613,
+        0.2573856
+      ],
+      "xyz_mm": [
+        26.3234,
+        9.9613,
+        257.3856
+      ],
+      "rpy_rad": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rms_error_mm": 3.9739,
+      "condition_number": 13.73
+    }
+  },
+  "handeye_calibration": {
+    "source_file": "handeye_12pts_real.json",
+    "method": "PARK",
+    "T_link6_cam": {
+      "xyz_m": [
+        -0.0454512,
+        -0.0215481,
+        0.1744839
+      ],
+      "xyz_mm": [
+        -45.4512,
+        -21.5481,
+        174.4839
+      ],
+      "rpy_rad": [
+        0.0324851,
+        0.0702894,
+        1.6465938
+      ],
+      "rpy_deg": [
+        1.8613,
+        4.0273,
+        94.3429
+      ],
+      "quat_xyzw": [
+        -0.0147316,
+        0.0357878,
+        0.7324535,
+        0.6797161
+      ],
+      "matrix": [
+        [
+          -0.0755379,
+          -0.9967754,
+          0.0270706,
+          -0.0454512
+        ],
+        [
+          0.9946666,
+          -0.0734104,
+          0.0724524,
+          -0.0215481
+        ],
+        [
+          -0.0702315,
+          0.0323992,
+          0.9970044,
+          0.1744839
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "intrinsics": {
+      "source": "charuco_auto",
+      "image_size": [
+        640,
+        480
+      ],
+      "rms_px": 0.2018,
+      "fx": 606.8,
+      "fy": 607.085,
+      "cx": 324.093,
+      "cy": 239.823,
+      "camera_matrix": [
+        [
+          606.79986,
+          0.0,
+          324.09285
+        ],
+        [
+          0.0,
+          607.08471,
+          239.8233
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "dist_coeffs": [
+        0.056531,
+        0.427014,
+        2e-06,
+        -0.000361,
+        -1.934084
+      ]
+    },
+    "board_trans_rms_mm": 11.196,
+    "board_rot_rms_deg": 1.819,
+    "tf_cmd": "ros2 run tf2_ros static_transform_publisher --x -0.045451 --y -0.021548 --z 0.174484 --qx -0.014732 --qy 0.035788 --qz 0.732453 --qw 0.679716 --frame-id link6 --child-frame-id camera_color_optical_frame",
+    "urdf_xml": "<joint name=\"camera_mount_joint\" type=\"fixed\">\n  <origin xyz=\"-0.045451 -0.021548 0.174484\" rpy=\"0.032485 0.070289 1.646594\"/>\n  <parent link=\"link6\"/>\n  <child link=\"camera_color_optical_frame\"/>\n</joint>",
+    "e2e_id8_check": {
+      "vision_id8_base_mm": [
+        -108.358,
+        586.595,
+        -34.556
+      ],
+      "touched_id8_base_mm": [
+        -104.347,
+        555.837,
+        -36.301
+      ],
+      "error_xyz_mm": [
+        -4.011,
+        30.757,
+        1.745
+      ],
+      "error_3d_mm": 31.067
+    }
+  },
+  "task_area_calibration": {
+    "board_thickness_mm": 6.0,
+    "touched_points_mm": {
+      "O": [
+        -149.57,
+        496.11,
+        -39.77
+      ],
+      "Px": [
+        -58.8,
+        493.18,
+        -40.29
+      ],
+      "Py": [
+        -161.75,
+        615.03,
+        -31.55
+      ],
+      "Pd": [
+        -48.25,
+        619.98,
+        -32.05
+      ]
+    },
+    "result": {
+      "ok": true,
+      "T_base_task": {
+        "xyz_m": [
+          -0.14957,
+          0.49611,
+          -0.03977
+        ],
+        "xyz_mm": [
+          -149.57,
+          496.11,
+          -39.77
+        ],
+        "rpy_rad": [
+          0.0685052,
+          0.0057257,
+          -0.0322682
+        ],
+        "rpy_deg": [
+          3.9251,
+          0.3281,
+          -1.8488
+        ],
+        "quat_xyzw": [
+          0.0342875,
+          0.0023083,
+          -0.0162219,
+          0.9992777
+        ],
+        "matrix": [
+          [
+            0.999463,
+            0.0325786,
+            0.0035009,
+            -0.14957
+          ],
+          [
+            -0.0322621,
+            0.9971224,
+            -0.0686003,
+            0.49611
+          ],
+          [
+            -0.0057257,
+            0.0684505,
+            0.9976381,
+            -0.03977
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "length_x_mm": 90.819,
+      "expected_x_mm": 100.0,
+      "error_x_mm": -9.181,
+      "length_y_mm": 119.824,
+      "expected_y_mm": 140.0,
+      "error_y_mm": -20.176,
+      "orthogonality_error_deg": 7.701,
+      "board_top_z_mm": -35.915,
+      "table_z_mm": -41.915,
+      "table_z_m": -0.041915,
+      "z_points_up": true,
+      "diag_check": {
+        "diagonal_mm": 160.216,
+        "expected_diagonal_mm": 172.047,
+        "diagonal_error_mm": -11.831,
+        "planarity_error_mm": -0.441,
+        "parallelogram_error_mm": 24.057
+      },
+      "warnings": [
+        "实测边长偏差偏大（ΔX=-9.18 mm, ΔY=-20.18 mm），请检查打印缩放比例、TCP 精度或触碰点。",
+        "XY 轴正交误差为 7.70°，正常应 ≤ 1°。"
+      ],
+      "moveit_collision_box_snippet": {
+        "frame_id": "base_link",
+        "surface_z_m": -0.04191,
+        "thickness_m": 0.04,
+        "center_z_m": -0.06191,
+        "size_xyz_m": [
+          0.8,
+          0.8,
+          0.04
+        ]
+      }
+    },
+    "safe_grasp_z_min_mm": -33.0,
+    "notes": "Table surface slopes from -46.0 mm (Y=495) to -37.8 mm (Y=617) after subtracting 6 mm board thickness; avg = -41.91 mm. Use -33 mm as conservative TCP Z floor."
+  }
+}

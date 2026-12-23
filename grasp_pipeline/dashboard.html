@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ESTUN S3-60 · YOLO + GraspNet + MoveIt 综合预览平台（严禁执行真机）</title>
+<style>
+  :root {
+    --bg: #0c1118;
+    --panel: #141b26;
+    --panel-2: #1b2433;
+    --border: #283549;
+    --text: #e6edf7;
+    --muted: #8fa0b8;
+    --accent: #3b82f6;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; line-height: 1.45; }
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    padding: 10px 18px; background: rgba(12,17,24,.96); border-bottom: 1px solid var(--border);
+  }
+  .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 700;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  }
+  .pill.safe { color: #86efac; border-color: rgba(34,197,94,.45); background: rgba(34,197,94,.12); }
+  .pill.warn { color: #fde68a; border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.12); }
+  .pill.err { color: #fca5a5; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.12); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #4b5563; display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); }
+
+  .grid-3 {
+    display: grid; grid-template-columns: repeat(3, minmax(320px, 1fr)); gap: 14px;
+    padding: 14px 16px 32px; max-width: 1760px; margin: 0 auto;
+  }
+  @media (max-width: 1220px) { .grid-3 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 8px; border-bottom: 1px solid rgba(40,53,73,.7);
+  }
+  .card-title { font-size: 14.5px; font-weight: 700; margin: 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .mono { font-family: var(--mono); }
+
+  .media-box {
+    width: 100%; aspect-ratio: 4 / 3; background: #070a0f; border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .media-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  canvas.viewport {
+    width: 100%; aspect-ratio: 4 / 3; background: #070a0f; border: 1px solid var(--border);
+    border-radius: 8px; display: block; cursor: grab;
+  }
+  canvas.viewport:active { cursor: grabbing; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; }
+  .kpi .l { font-size: 10.5px; color: var(--muted); }
+  .kpi .v { font-family: var(--mono); font-size: 14.5px; font-weight: 700; margin-top: 2px; }
+  .kpi.ok .v { color: #4ade80; }
+  .kpi.warn .v { color: #fbbf24; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 11.8px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid rgba(40,53,73,.55); }
+  th { color: var(--muted); font-weight: 600; background: rgba(12,17,24,.5); position: sticky; top: 0; }
+  .table-wrap { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; }
+
+  button {
+    cursor: pointer; border: 1px solid var(--border); background: var(--panel-2);
+    color: var(--text); padding: 6px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 600;
+    font-family: var(--sans);
+  }
+  button:hover:not(:disabled) { border-color: #60a5fa; background: #223045; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #2563eb; }
+  button.sm { padding: 4px 8px; font-size: 11.5px; }
+
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .alert {
+    padding: 7px 10px; border-radius: 7px; font-size: 12px;
+    border: 1px solid var(--border); background: var(--panel-2);
+  }
+  .alert.ok { border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.1); color: #bbf7d0; }
+  .alert.warn { border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.1); color: #fde68a; }
+  .alert.err { border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.12); color: #fecaca; }
+  input[type="range"] { flex: 1; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="pills">
+    <h1>ESTUN S3-60 · YOLO + GraspNet + MoveIt 综合操控平台</h1>
+    <span class="pill warn" id="realJointPill">未连实机关节（仅可规划预览）</span>
+  </div>
+  <div class="pills">
+    <span class="pill"><span class="dot" id="dotYolo"></span><span id="txtYolo">YOLO</span></span>
+    <span class="pill"><span class="dot" id="dotGrasp"></span><span id="txtGrasp">GraspNet</span></span>
+    <span class="pill"><span class="dot" id="dotMoveit"></span><span id="txtMoveit">MoveIt</span></span>
+  </div>
+</div>
+
+<div class="grid-3">
+  <!-- PANEL 1: YOLO -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">1. YOLO 实例分割与深度识别</h2>
+      <span class="muted mono" id="yoloMeta">等待帧...</span>
+    </div>
+    <div class="media-box">
+      <img id="yoloImg" src="/api/yolo/stream" alt="YOLO 实时分割视角" />
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="l">实时帧数</div><div class="v" id="yFrames">0</div></div>
+      <div class="kpi"><div class="l">帧延迟</div><div class="v" id="yAge">—</div></div>
+      <div class="kpi ok"><div class="l">当前目标数</div><div class="v" id="yCount">0</div></div>
+      <div class="kpi"><div class="l">模型</div><div class="v" style="font-size:12px">best(4).pt</div></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>类别</th><th>置信度</th><th>相机 XYZ (m)</th></tr></thead>
+        <tbody id="yoloTbody"><tr><td colspan="3" class="muted" style="text-align:center; padding:14px;">等待检测目标</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- PANEL 2: GRASPNET -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">2. GraspNet 去桌面点云 &amp; Z-EFG-C50 抓姿</h2>
+      <span class="muted mono" id="graspMeta">等待推理...</span>
+    </div>
+    <canvas class="viewport" id="grasp3d"></canvas>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="l">去桌面点云</div><div class="v" id="gPts">0</div></div>
+      <div class="kpi"><div class="l">推理耗时</div><div class="v" id="gMs">—</div></div>
+      <div class="kpi ok"><div class="l">通过过滤</div><div class="v" id="gValid">0</div></div>
+      <div class="kpi" id="gLockKpi"><div class="l">多帧锁定</div><div class="v" id="gLock">否</div></div>
+    </div>
+    <div class="muted mono" id="gFilterLine">过滤统计：等待数据（宽度过滤已关闭 · 倾角 ≤ 45° | 底面 ≥ -33mm）</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>得分</th><th>宽度(mm)</th><th>倾角(°)</th><th>TCP XYZ (mm)</th></tr></thead>
+        <tbody id="graspTbody"><tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">等待 GraspNet 候选抓姿</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- PANEL 3: MOVEIT PLAN + SAFE EXECUTE -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">3. MoveIt 2 规划预览 &amp; 一键真机执行</h2>
+      <span class="muted mono" id="moveitMeta">检测中...</span>
+    </div>
+    <canvas class="viewport" id="moveit3d"></canvas>
+    <div class="row">
+      <button class="primary" id="btnPlan" style="flex:1; padding:8px 12px;">1. Plan 预览（物体正上方预备 → 直线抓取抬起）</button>
+      <button class="sm" id="btnPlay" disabled>播放/暂停</button>
+    </div>
+    <div class="row">
+      <span class="muted mono" id="frameLabel" style="min-width:95px">帧 0/0</span>
+      <input type="range" id="frameSlider" min="0" max="0" value="0" disabled />
+    </div>
+    <div class="row" style="padding:7px 9px; border:1px solid rgba(239,68,68,.4); border-radius:7px; background:rgba(239,68,68,.08);">
+      <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#fecaca; cursor:pointer; flex:1;">
+        <input type="checkbox" id="chkSafeExec" /> 我已确认净空、急停在手、上方规划轨迹无碰撞
+      </label>
+      <button id="btnExecReal" disabled style="background:#dc2626; border-color:#dc2626; color:#fff;">2. 执行真机（低速）</button>
+    </div>
+    <div class="row">
+      <button class="sm" id="btnGripOpen">张开夹爪 (IO=0)</button>
+      <button class="sm" id="btnGripClose">闭合夹爪 (IO=1)</button>
+      <span class="muted mono" id="execStatusText" style="flex:1; text-align:right;">状态：未执行</span>
+    </div>
+    <div id="planBanner" class="alert">
+      预备位已优化为<strong>物体正上方 +100 mm</strong>，随后<strong>直线竖直下降抓取 → 竖直抬起 +120 mm</strong>。必须先 Plan 预览且同步实机关节后才允许点“执行真机”。
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>阶段</th><th>结果</th><th>规划耗时</th><th>路径点数</th><th>备注</th></tr></thead>
+        <tbody id="stageTbody"><tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">尚未触发规划</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let STATE = null;
+let animFrames = [];
+let animIdx = 0;
+let playing = false;
+let lastAnimTick = 0;
+
+// Shared orbit camera for both 3D canvases
+function makeOrbit(canvasId, drawFn, initYaw, initPitch, initZoom) {
+  const cam = { yaw: initYaw, pitch: initPitch, zoom: initZoom, drag: false, lx: 0, ly: 0 };
+  const el = $(canvasId);
+  el.addEventListener("mousedown", (e) => { cam.drag = true; cam.lx = e.clientX; cam.ly = e.clientY; });
+  window.addEventListener("mouseup", () => { cam.drag = false; });
+  window.addEventListener("mousemove", (e) => {
+    if (!cam.drag) return;
+    cam.yaw += (e.clientX - cam.lx) * 0.01;
+    cam.pitch = Math.max(-1.4, Math.min(1.4, cam.pitch + (e.clientY - cam.ly) * 0.01));
+    cam.lx = e.clientX; cam.ly = e.clientY;
+    drawFn();
+  });
+  el.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    cam.zoom = Math.max(0.2, Math.min(3.5, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+    drawFn();
+  }, { passive: false });
+  return cam;
+}
+
+const gCam = makeOrbit("grasp3d", drawGrasp3D, 0.78, 0.55, 1.05);
+const mCam = makeOrbit("moveit3d", drawMoveit3D, 0.85, 0.42, 0.52);
+
+function projPt(pt, center, cam, W, H) {
+  const x = pt[0] - center[0], y = pt[1] - center[1], z = pt[2] - center[2];
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const xr = -sy * x + cy * y;
+  const yr = -cy * x - sy * y;
+  return [W / 2 + xr * cam.zoom, H / 2 - (sp * yr + cp * z) * cam.zoom];
+}
+
+function drawGridAndTable(ctx, center, cam, W, H, tableZ) {
+  ctx.strokeStyle = "rgba(40,53,73,0.55)"; ctx.lineWidth = 1;
+  for (let gx = -300; gx <= 300; gx += 100) {
+    const a = projPt([gx, 250, tableZ], center, cam, W, H);
+    const b = projPt([gx, 750, tableZ], center, cam, W, H);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  for (let gy = 250; gy <= 750; gy += 100) {
+    const a = projPt([-300, gy, tableZ], center, cam, W, H);
+    const b = projPt([300, gy, tableZ], center, cam, W, H);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+}
+
+function drawGripper3D(ctx, cand, center, cam, W, H, color, lw) {
+  const M = cand.tcp_grasp.matrix;
+  const p = [M[0][3] * 1000, M[1][3] * 1000, M[2][3] * 1000];
+  const ax = [M[0][1], M[1][1], M[2][1]]; // closing axis (TCP +Y along D435i long body)
+  const az = [M[0][2], M[1][2], M[2][2]]; // approach axis
+  const hw = Math.max(12, cand.width_mm * 0.5);
+  const fl = 38;
+  const add = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+  const back = add(p, az, -fl);
+  const tail = add(back, az, -32);
+  const lTip = add(p, ax, -hw), rTip = add(p, ax, hw);
+  const lBase = add(back, ax, -hw), rBase = add(back, ax, hw);
+
+  const seg = (u, v) => {
+    const a = projPt(u, center, cam, W, H), b = projPt(v, center, cam, W, H);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  };
+  ctx.strokeStyle = color; ctx.lineWidth = lw;
+  seg(lTip, lBase); seg(rTip, rBase); seg(lBase, rBase); seg(back, tail);
+}
+
+function drawGrasp3D() {
+  const c = $("grasp3d"), rect = c.getBoundingClientRect(); if (rect.width < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(rect.width * dpr); c.height = Math.round(rect.height * dpr);
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+  ctx.fillStyle = "#070a0f"; ctx.fillRect(0, 0, W, H);
+
+  const tableZ = (STATE?.table_box?.surface_z_m ?? -0.0419) * 1000;
+  const gd = STATE?.graspnet?.data;
+  const center = gd?.cloud_center_mm || [-80, 540, 20];
+  drawGridAndTable(ctx, center, gCam, W, H, tableZ);
+
+  if (!gd || !gd.points_base_mm?.length) {
+    ctx.fillStyle = "#64748b"; ctx.font = "12.5px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("等待去桌面点云与 GraspNet 推理结果（可在镜头前放置物体）", W / 2, H / 2);
+    ctx.textAlign = "left"; return;
+  }
+  const pts = gd.points_base_mm, cols = gd.points_rgb;
+  // Project with depth so closer points draw on top (much cleaner 3D look)
+  const cy = Math.cos(gCam.yaw), sy = Math.sin(gCam.yaw), cp = Math.cos(gCam.pitch), sp = Math.sin(gCam.pitch);
+  const projected = new Array(pts.length);
+  for (let i = 0; i < pts.length; i++) {
+    const x = pts[i][0] - center[0], y = pts[i][1] - center[1], z = pts[i][2] - center[2];
+    const xr = -sy * x + cy * y, yr = -cy * x - sy * y;
+    const depth = cp * yr - sp * z;
+    projected[i] = [W / 2 + xr * gCam.zoom, H / 2 - (sp * yr + cp * z) * gCam.zoom, depth, i];
+  }
+  projected.sort((a, b) => b[2] - a[2]);
+  for (let k = 0; k < projected.length; k++) {
+    const it = projected[k];
+    const rgb = cols[it[3]];
+    ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+    ctx.fillRect(it[0] - 1.2, it[1] - 1.2, 2.5, 2.5);
+  }
+  // Draw raw GraspNet Top-3 in faint orange when filtered candidates are empty
+  if (!(gd.candidates && gd.candidates.length) && gd.raw_preview) {
+    gd.raw_preview.slice(0, 3).forEach((cand) => {
+      drawGripper3D(ctx, cand, center, gCam, W, H, "rgba(251,146,60,0.65)", 1.8);
+    });
+  }
+  (gd.candidates || []).slice(0, 8).forEach((cand, i) => {
+    drawGripper3D(ctx, cand, center, gCam, W, H, i === 0 ? "#38bdf8" : "rgba(56,189,248,0.45)", i === 0 ? 2.2 : 1.2);
+  });
+  if (gd.locked) {
+    drawGripper3D(ctx, gd.locked, center, gCam, W, H, "#22c55e", 3.2);
+  }
+}
+
+function drawMoveit3D() {
+  const c = $("moveit3d"), rect = c.getBoundingClientRect(); if (rect.width < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(rect.width * dpr); c.height = Math.round(rect.height * dpr);
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+  ctx.fillStyle = "#070a0f"; ctx.fillRect(0, 0, W, H);
+
+  const tableZ = (STATE?.table_box?.surface_z_m ?? -0.0419) * 1000;
+  const center = [0, 320, 180];
+  drawGridAndTable(ctx, center, mCam, W, H, tableZ);
+
+  // Base axes
+  const axis = (end, col, lbl) => {
+    const a = projPt([0, 0, 0], center, mCam, W, H), b = projPt(end, center, mCam, W, H);
+    ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.fillStyle = col; ctx.font = "11px monospace"; ctx.fillText(lbl, b[0] + 4, b[1] + 4);
+  };
+  axis([120, 0, 0], "#ef4444", "+X"); axis([0, 120, 0], "#22c55e", "+Y"); axis([0, 0, 120], "#3b82f6", "+Z");
+
+  // Draw planned TCP trail
+  if (animFrames.length > 1) {
+    ctx.strokeStyle = "rgba(250,204,21,0.55)"; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    animFrames.forEach((f, i) => {
+      const tip = f.links_mm[f.links_mm.length - 1].xyz_mm;
+      const q = projPt(tip, center, mCam, W, H);
+      if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+    });
+    ctx.stroke();
+  }
+
+  // Draw pregrasp (cyan), grasp (red), and lift endpoint (green) markers
+  const mp = STATE?.moveit_plan;
+  const drawMark = (pt, col, lbl) => {
+    if (!pt) return;
+    const q = projPt(pt, center, mCam, W, H);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(q[0], q[1], 5, 0, Math.PI * 2); ctx.fill();
+    ctx.font = "10.5px monospace"; ctx.fillText(lbl, q[0] + 7, q[1] + 3);
+  };
+  drawMark(mp?.pregrasp_tcp_mm, "#38bdf8", "PRE");
+  drawMark(mp?.target_tcp_mm || STATE?.graspnet?.data?.locked?.tcp_grasp?.xyz_mm, "#ef4444", "GRASP");
+  drawMark(mp?.lift_tcp_mm, "#22c55e", "LIFT(终点)");
+
+  // Draw robot links (current frame of animation OR current state)
+  const links = animFrames.length ? animFrames[Math.min(animIdx, animFrames.length - 1)].links_mm : STATE?.current_robot_links_mm;
+  if (links && links.length > 1) {
+    for (let i = 0; i < links.length - 1; i++) {
+      const a = projPt(links[i].xyz_mm, center, mCam, W, H);
+      const b = projPt(links[i + 1].xyz_mm, center, mCam, W, H);
+      const isTcp = links[i + 1].name === "tcp";
+      ctx.strokeStyle = isTcp ? "#f59e0b" : "#60a5fa";
+      ctx.lineWidth = isTcp ? 3 : 4.5;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    links.forEach((lk) => {
+      const q = projPt(lk.xyz_mm, center, mCam, W, H);
+      ctx.fillStyle = lk.name === "tcp" ? "#fde047" : "#dbeafe";
+      ctx.beginPath(); ctx.arc(q[0], q[1], lk.name === "tcp" ? 4.5 : 3.5, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  if (animFrames.length) {
+    const f = animFrames[Math.min(animIdx, animFrames.length - 1)];
+    ctx.fillStyle = "#93c5fd"; ctx.font = "bold 12px monospace";
+    ctx.fillText(`STAGE: ${f.stage}`, 10, 20);
+  }
+}
+
+function render(st) {
+  STATE = st;
+  // Status pills
+  const yOk = st.yolo.age_s !== null && st.yolo.age_s < 3.0;
+  const gOk = st.graspnet.age_s !== null && st.graspnet.age_s < 5.0;
+  $("dotYolo").className = "dot " + (yOk ? "ok" : "warn");
+  $("dotGrasp").className = "dot " + (gOk ? "ok" : "warn");
+  $("dotMoveit").className = "dot " + (st.moveit_online ? "ok" : "warn");
+  $("txtMoveit").textContent = st.moveit_online ? "MoveIt Plan-Only 在线" : "MoveIt 启动中";
+  $("moveitMeta").textContent = st.moveit_online ? "MoveGroup 在线 (plan_only=True)" : "等待 MoveGroup...";
+
+  // YOLO
+  $("yFrames").textContent = st.yolo.frames;
+  $("yAge").textContent = st.yolo.age_s != null ? st.yolo.age_s.toFixed(2) + "s" : "—";
+  const dets = st.yolo.detections || [];
+  $("yCount").textContent = dets.length;
+  $("yoloMeta").textContent = yOk ? `在线 · ${dets.length} 个目标` : "等待画面...";
+  $("yoloTbody").innerHTML = dets.length
+    ? dets.map((d) => {
+        const pt = d.position_camera || d.camera_point || d.xyz_camera || [];
+        const ptStr = pt.length === 3 ? pt.map((x) => Number(x).toFixed(3)).join(", ") : "—";
+        return `<tr><td><strong>${d.class_name || d.label || "?"}</strong></td><td class="mono">${(Number(d.confidence || 0) * 100).toFixed(1)}%</td><td class="mono">${ptStr}</td></tr>`;
+      }).join("")
+    : `<tr><td colspan="3" class="muted" style="text-align:center; padding:14px;">当前画面无检测目标</td></tr>`;
+
+  // GraspNet
+  const gd = st.graspnet.data;
+  if (gd) {
+    const cs = gd.cloud_stats || {}, fc = gd.filter_counts || {};
+    $("graspMeta").textContent = `seq=${gd.seq} · ${gd.infer_ms}ms · ${gd.joint_source === "live_joint_states" ? "实机姿态" : "默认观察姿态"}`;
+    $("gPts").textContent = cs.after_table_crop ?? 0;
+    $("gMs").textContent = gd.infer_ms + "ms";
+    $("gValid").textContent = fc.accepted ?? 0;
+    $("gLock").textContent = gd.locked ? `锁定 (${gd.locked.stability_hits}/${gd.locked.stability_window})` : "未锁";
+    $("gLockKpi").className = "kpi " + (gd.locked ? "ok" : "warn");
+    $("gFilterLine").textContent = `原始 ${fc.input ?? 0} → 有效 ${fc.accepted ?? 0}（筛除：超宽 ${fc.rej_width ?? 0} / 倾角 ${fc.rej_tilt ?? 0} / 撞桌底面 ${fc.rej_floor_z ?? 0} / 越界 ${fc.rej_xy_bounds ?? 0}）`;
+    const cands = gd.candidates || [];
+    $("graspTbody").innerHTML = cands.length
+      ? cands.slice(0, 8).map((c, i) => `<tr>
+          <td>${i + 1}</td><td class="mono">${c.score.toFixed(3)}</td>
+          <td class="mono">${c.width_mm.toFixed(1)}</td><td class="mono">${c.tilt_from_down_deg.toFixed(1)}</td>
+          <td class="mono">${c.tcp_grasp.xyz_mm.map(v => v.toFixed(1)).join(", ")}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">无满足 Z-EFG-C50 与安全底面条件的抓姿</td></tr>`;
+  }
+
+  $("btnPlan").disabled = st.planning_busy || st.executing_busy || !st.moveit_online || !(gd && (gd.locked || (gd.candidates && gd.candidates.length)));
+
+  const rjp = $("realJointPill");
+  rjp.className = "pill " + (st.real_joints_fresh ? "safe" : "warn");
+  rjp.textContent = st.real_joints_fresh ? "实机关节在线（可执行真机）" : "未连实机关节（仅可规划预览）";
+
+  const canExec = Boolean(st.real_joints_fresh && st.moveit_plan?.ok && $("chkSafeExec").checked && !st.executing_busy && !st.planning_busy);
+  $("btnExecReal").disabled = !canExec;
+  if (st.exec_status) {
+    $("execStatusText").textContent = `状态：${st.exec_status.message}`;
+  }
+
+  // MoveIt Plan report
+  const mp = st.moveit_plan;
+  if (mp) {
+    $("planBanner").className = "alert " + (mp.ok ? "ok" : "err");
+    $("planBanner").innerHTML = mp.ok
+      ? `<strong>PLAN-ONLY 规划全部通过（未执行真机）！</strong> 目标 TCP=[${mp.target_tcp_mm.map(v=>v.toFixed(1)).join(", ")}] mm，夹爪宽 ${mp.target_width_mm} mm（${mp.timestamp}）`
+      : `<strong>规划中止（未执行真机）</strong>：查看下方失败阶段原因（${mp.timestamp}）`;
+    $("stageTbody").innerHTML = (mp.stages || []).map((s) => `<tr>
+      <td><strong>${s.stage}</strong></td>
+      <td style="color:${s.ok ? "#4ade80" : "#f87171"}">${s.ok ? "通过" : "失败"}</td>
+      <td class="mono">${s.plan_ms} ms</td>
+      <td class="mono">${s.raw_waypoints}</td>
+      <td class="muted">${s.error || "无碰撞"}</td></tr>`).join("");
+  }
+
+  drawGrasp3D();
+  drawMoveit3D();
+}
+
+$("btnPlan").addEventListener("click", async () => {
+  $("btnPlan").disabled = true;
+  $("btnPlan").textContent = "MoveIt 规划中（Plan-Only）...";
+  try {
+    const res = await fetch("/api/moveit/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await res.json();
+    if (data.frames && data.frames.length) {
+      animFrames = data.frames;
+      animIdx = 0;
+      playing = true;
+      $("frameSlider").max = animFrames.length - 1;
+      $("frameSlider").value = 0;
+      $("frameSlider").disabled = false;
+      $("btnPlay").disabled = false;
+    }
+    await poll();
+  } finally {
+    $("btnPlan").textContent = "1. Plan 预览（物体正上方预备 → 直线抓取抬起）";
+  }
+});
+
+$("chkSafeExec").addEventListener("change", () => { if (STATE) render(STATE); });
+$("btnExecReal").addEventListener("click", async () => {
+  if (!$("chkSafeExec").checked) return;
+  if (!confirm("确认立即驱动实体机械臂低速执行已规划的 预抓→接近→夹持→抬起 轨迹？请手持急停！")) return;
+  const res = await fetch("/api/moveit/execute_plan", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm_safe: true }),
+  });
+  const data = await res.json();
+  if (!data.ok) alert("安全拦截：" + data.error);
+  await poll();
+});
+$("btnGripOpen").addEventListener("click", async () => {
+  const res = await fetch("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ close: false }) });
+  const d = await res.json();
+  $("execStatusText").textContent = d.ok ? "夹爪已张开 (IO=0)" : ("夹爪错误: " + d.error);
+});
+$("btnGripClose").addEventListener("click", async () => {
+  const res = await fetch("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ close: true }) });
+  const d = await res.json();
+  $("execStatusText").textContent = d.ok ? "夹爪已闭合 (IO=1)" : ("夹爪错误: " + d.error);
+});
+
+$("btnPlay").addEventListener("click", () => { playing = !playing; });
+$("frameSlider").addEventListener("input", (e) => {
+  playing = false;
+  animIdx = Number(e.target.value);
+  $("frameLabel").textContent = `帧 ${animIdx + 1}/${animFrames.length}`;
+  drawMoveit3D();
+});
+
+async function poll() {
+  try {
+    const res = await fetch("/api/state");
+    if (res.ok) render(await res.json());
+  } catch (_) {}
+}
+
+function animLoop(ts) {
+  if (playing && animFrames.length > 1 && ts - lastAnimTick > 90) {
+    lastAnimTick = ts;
+    animIdx = (animIdx + 1) % animFrames.length;
+    $("frameSlider").value = animIdx;
+    $("frameLabel").textContent = `帧 ${animIdx + 1}/${animFrames.length}`;
+    drawMoveit3D();
+  }
+  requestAnimationFrame(animLoop);
+}
+
+poll();
+setInterval(poll, 1000);
+requestAnimationFrame(animLoop);
+window.addEventListener("resize", () => { drawGrasp3D(); drawMoveit3D(); });
+</script>
+</body>
+</html>

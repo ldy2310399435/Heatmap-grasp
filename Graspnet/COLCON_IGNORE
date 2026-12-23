@@ -1,0 +1,1 @@
+# GraspNet and its CUDA extensions use their own environment, outside colcon.
