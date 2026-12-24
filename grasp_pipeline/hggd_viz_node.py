@@ -35,6 +35,7 @@ from grasp_core import (
     RobotModel,
     adapt_graspnet_candidates,
     calibration_transforms,
+    estimate_object_centroids_base,
     load_simple_yaml,
 )
 
@@ -59,6 +60,107 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--depth-topic", default="/camera/camera/aligned_depth_to_color/image_raw")
     parser.add_argument("--camera-info-topic", default="/camera/camera/color/camera_info")
     return parser.parse_args()
+
+
+def _project_base_pt_to_640x360(
+    p_base: np.ndarray,
+    T_cam_base: np.ndarray,
+    intrinsics: Tuple[float, float, float, float],
+    crop_y0: int = 60,
+) -> Optional[Tuple[float, float]]:
+    p_cam = T_cam_base[:3, :3] @ p_base + T_cam_base[:3, 3]
+    if p_cam[2] <= 0.05:
+        return None
+    fx, fy, cx, cy = intrinsics
+    u = float(fx * p_cam[0] / p_cam[2] + cx)
+    v = float(fy * p_cam[1] / p_cam[2] + cy - crop_y0)
+    return (u, v)
+
+
+def _draw_ranked_candidates_bgr(
+    rgb_640x360: np.ndarray,
+    candidates: list,
+    centroids: list,
+    T_base_cam: np.ndarray,
+    intrinsics: Tuple[float, float, float, float],
+    crop_y0: int = 60,
+    top_n: int = 8,
+) -> np.ndarray:
+    """Draw CoM-ranked 6-DoF grasp rectangles and object CoM crosshairs directly on 640x360 BGR image."""
+    vis = cv2.cvtColor(rgb_640x360, cv2.COLOR_RGB2BGR)
+    T_cam_base = np.linalg.inv(T_base_cam)
+
+    # 1) Draw object 3D CoM crosshairs (magenta) at image-plane height-weighted centroid
+    for c in centroids:
+        puv = c.get("pixel_uv")
+        if puv is not None:
+            u, v = int(round(float(puv[0]))), int(round(float(puv[1]) - crop_y0))
+        else:
+            uv = _project_base_pt_to_640x360(np.asarray(c["xyz_m"], dtype=np.float64), T_cam_base, intrinsics, crop_y0)
+            if uv is None:
+                continue
+            u, v = int(round(uv[0])), int(round(uv[1]))
+        if 0 <= u < 640 and 0 <= v < 360:
+            cv2.drawMarker(vis, (u, v), (232, 121, 249), cv2.MARKER_CROSS, 18, 2, cv2.LINE_AA)
+            cv2.circle(vis, (u, v), 5, (232, 121, 249), 1, cv2.LINE_AA)
+            cv2.putText(vis, "CoM", (min(595, u + 8), max(16, v - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (232, 121, 249), 2, cv2.LINE_AA)
+
+    # 2) Draw ranked candidates back-to-front so Top1 (green) sits cleanly on top
+    show = candidates[:top_n]
+    for rank in range(len(show) - 1, -1, -1):
+        cand = show[rank]
+        M = np.asarray(cand["tcp_grasp"]["matrix"], dtype=np.float64)
+        p = M[:3, 3]
+        closing_axis = M[:3, 1]  # TCP +Y is verified Z-EFG-C50 closing axis
+        jaw_axis = M[:3, 0]      # TCP +X is jaw plate width direction
+        hw = max(0.010, float(cand["width_m"]) * 0.5)
+        hh = 0.011               # ~22 mm finger pad thickness
+
+        corners_3d = [
+            p - closing_axis * hw - jaw_axis * hh,
+            p - closing_axis * hw + jaw_axis * hh,
+            p + closing_axis * hw + jaw_axis * hh,
+            p + closing_axis * hw - jaw_axis * hh,
+        ]
+        pts_2d = []
+        ok = True
+        for c3 in corners_3d:
+            uv = _project_base_pt_to_640x360(c3, T_cam_base, intrinsics, crop_y0)
+            if uv is None:
+                ok = False
+                break
+            pts_2d.append((int(round(uv[0])), int(round(uv[1]))))
+        if not ok:
+            continue
+
+        is_top1 = rank == 0
+        jaw_col = (34, 197, 94) if is_top1 else (56, 189, 248)
+        bar_col = (250, 204, 21) if is_top1 else (148, 163, 184)
+        lw = 3 if is_top1 else 1
+        p1, p2, p3, p4 = pts_2d
+        cv2.line(vis, p1, p2, jaw_col, lw + 1, cv2.LINE_AA)
+        cv2.line(vis, p3, p4, jaw_col, lw + 1, cv2.LINE_AA)
+        cv2.line(vis, p2, p3, bar_col, lw, cv2.LINE_AA)
+        cv2.line(vis, p4, p1, bar_col, lw, cv2.LINE_AA)
+
+        if is_top1:
+            c_uv = _project_base_pt_to_640x360(p, T_cam_base, intrinsics, crop_y0)
+            if c_uv is not None:
+                cu, cv_ = int(round(c_uv[0])), int(round(c_uv[1]))
+                cv2.circle(vis, (cu, cv_), 4, (34, 197, 94), -1)
+                dcom = cand.get("com_offset_mm")
+                lbl = f"Top1 {cand['score']:.2f}" + (f" dCoM={dcom:.0f}mm" if dcom is not None else "")
+                cv2.putText(
+                    vis,
+                    lbl,
+                    (max(6, cu - 56), max(20, cv_ - 14)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.52,
+                    (34, 197, 94),
+                    2,
+                    cv2.LINE_AA,
+                )
+    return vis
 
 
 def _draw_grasp_rects_bgr(
@@ -411,9 +513,29 @@ class HGGDVizNode(Node):
         T_base_cam = T_base_link6 @ self.T_link6_cam
 
         raw_grasps, hm_overlay, rect_overlay, num_2d_peaks = self.engine.infer_rgbd(color, depth, intr)
-        candidates, counts = adapt_graspnet_candidates(raw_grasps, T_base_cam, self.T_link6_tcp, self.cfg)
+        centroids = estimate_object_centroids_base(depth, intr, T_base_cam, self.cfg)
+        candidates, counts = adapt_graspnet_candidates(
+            raw_grasps, T_base_cam, self.T_link6_tcp, self.cfg, object_centroids_base=centroids
+        )
         locked = self.stabilizer.update(candidates)
         infer_ms = round((time.monotonic() - t0) * 1000.0, 1)
+
+        # Render Stage 2 using the CoM-ranked final 6-DoF candidates + CoM crosshairs so UI matches MoveIt Top-1
+        crop_y0 = 60 if (color.shape[1], color.shape[0]) == (640, 480) else 0
+        rgb_small = color[crop_y0 : crop_y0 + 360, :, :] if crop_y0 else cv2.resize(color, (640, 360))
+        if candidates:
+            rect_overlay = _draw_ranked_candidates_bgr(
+                rgb_small, candidates, centroids, T_base_cam, intr, crop_y0=crop_y0, top_n=8
+            )
+        elif rect_overlay is not None and centroids:
+            T_cam_base = np.linalg.inv(T_base_cam)
+            for c in centroids:
+                uv = _project_base_pt_to_640x360(np.asarray(c["xyz_m"], dtype=np.float64), T_cam_base, intr, crop_y0)
+                if uv is not None:
+                    u, v = int(round(uv[0])), int(round(uv[1]))
+                    if 0 <= u < 640 and 0 <= v < 360:
+                        cv2.drawMarker(rect_overlay, (u, v), (232, 121, 249), cv2.MARKER_CROSS, 18, 2, cv2.LINE_AA)
+                        cv2.putText(rect_overlay, "CoM", (min(595, u + 8), max(16, v - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (232, 121, 249), 2, cv2.LINE_AA)
 
         stamp = self.get_clock().now().to_msg()
         if hm_overlay is not None:
@@ -434,6 +556,7 @@ class HGGDVizNode(Node):
             "joint_source": joint_source,
             "joints_rad": [round(x, 6) for x in q],
             "joints_deg": [round(math.degrees(x), 2) for x in q],
+            "object_centroids": centroids,
             "filter_counts": counts,
             "candidates": candidates[:12],
             "locked": locked,

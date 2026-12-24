@@ -143,15 +143,148 @@ def build_and_filter_pointcloud(
     return xyz_kept, rgb_kept, stats
 
 
+def estimate_object_centroids_base(
+    depth_mm: np.ndarray,
+    intrinsics: Tuple[float, float, float, float],
+    T_base_cam: np.ndarray,
+    cfg: Dict[str, Any],
+    stride: int = 4,
+    min_pixels: int = 22,
+) -> List[Dict[str, Any]]:
+    """Estimate 3D volumetric centroids (CoM) of objects using 2-pass local table plane fit (<1.5 ms)."""
+    tw = cfg["table_and_workspace"]
+    rcfg = cfg.get("ranking", {})
+    z_table_fallback = float(tw["table_z_avg_m"])
+    h_margin = float(rcfg.get("centroid_z_margin_m", 0.018))
+    h_max = float(tw.get("max_object_z_m", 0.35))
+    x_min, x_max = float(tw["x_min_m"]), float(tw["x_max_m"])
+    y_min, y_max = float(tw["y_min_m"]), float(tw["y_max_m"])
+
+    fx, fy, cx, cy = intrinsics
+    h, w = depth_mm.shape[:2]
+    d_sub = depth_mm[::stride, ::stride]
+    if d_sub.dtype == np.uint16:
+        z_m = d_sub.astype(np.float32) * 0.001
+    else:
+        arr = np.nan_to_num(d_sub.astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+        z_m = arr * (0.001 if float(arr.max()) > 20.0 else 1.0)
+
+    hs, ws = z_m.shape
+    uu = (np.arange(ws, dtype=np.float32) * stride)[None, :]
+    vv = (np.arange(hs, dtype=np.float32) * stride)[:, None]
+
+    valid = (z_m > 0.10) & (z_m < 1.50)
+    if not np.any(valid):
+        return []
+
+    x_cam = (uu - cx) * z_m / fx
+    y_cam = (vv - cy) * z_m / fy
+    R = T_base_cam[:3, :3].astype(np.float32)
+    t = T_base_cam[:3, 3].astype(np.float32)
+
+    bx = R[0, 0] * x_cam + R[0, 1] * y_cam + R[0, 2] * z_m + t[0]
+    by = R[1, 0] * x_cam + R[1, 1] * y_cam + R[1, 2] * z_m + t[1]
+    bz = R[2, 0] * x_cam + R[2, 1] * y_cam + R[2, 2] * z_m + t[2]
+
+    ws_m = valid & (bx >= x_min) & (bx <= x_max) & (by >= y_min) & (by <= y_max)
+    if int(np.count_nonzero(ws_m)) < 100:
+        return []
+
+    # 2-pass robust local table plane fit: z_table(x, y) = a*x + b*y + c
+    px_ws, py_ws, pz_ws = bx[ws_m], by[ws_m], bz[ws_m]
+    try:
+        z70 = float(np.percentile(pz_ws, 70))
+        inl1 = pz_ws <= z70
+        if int(np.count_nonzero(inl1)) >= 50:
+            A1 = np.column_stack([px_ws[inl1], py_ws[inl1], np.ones(int(inl1.sum()), dtype=np.float32)])
+            coef, *_ = np.linalg.lstsq(A1, pz_ws[inl1], rcond=None)
+            res1 = pz_ws - (coef[0] * px_ws + coef[1] * py_ws + coef[2])
+            inl2 = np.abs(res1) < 0.012
+            if int(np.count_nonzero(inl2)) >= 50:
+                A2 = np.column_stack([px_ws[inl2], py_ws[inl2], np.ones(int(inl2.sum()), dtype=np.float32)])
+                coef, *_ = np.linalg.lstsq(A2, pz_ws[inl2], rcond=None)
+            plane_z = coef[0] * bx + coef[1] * by + coef[2]
+        else:
+            plane_z = np.full_like(bz, z_table_fallback)
+    except Exception:
+        plane_z = np.full_like(bz, z_table_fallback)
+
+    height_above_table = bz - plane_z
+    fg = ws_m & (height_above_table > h_margin) & (height_above_table < h_max)
+    if int(np.count_nonzero(fg)) < min_pixels:
+        return []
+
+    centroids: List[Dict[str, Any]] = []
+    try:
+        import cv2  # type: ignore
+
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg.astype(np.uint8), connectivity=8)
+        for lbl in range(1, num_labels):
+            area = int(stats[lbl, cv2.CC_STAT_AREA])
+            if area < min_pixels:
+                continue
+            m = labels == lbl
+            px = bx[m]
+            py = by[m]
+            p_tab = plane_z[m]
+            h_col = np.clip(height_above_table[m], 0.005, 0.30)
+            # Column volume/mass proxy: mass ~ h_col, vertical center of column = p_tab + 0.5 * h_col
+            w_sum = float(h_col.sum())
+            cx_m = float((px * h_col).sum() / w_sum)
+            cy_m = float((py * h_col).sum() / w_sum)
+            cz_m = float(((p_tab + 0.5 * h_col) * h_col).sum() / w_sum)
+            dx = float(px.max() - px.min())
+            dy = float(py.max() - py.min())
+            radius_xy = max(0.015, 0.5 * math.hypot(dx, dy))
+            u_grid = np.broadcast_to(uu, (hs, ws))[m]
+            v_grid = np.broadcast_to(vv, (hs, ws))[m]
+            centroids.append(
+                {
+                    "xyz_m": [round(cx_m, 5), round(cy_m, 5), round(cz_m, 5)],
+                    "xyz_mm": [round(cx_m * 1000.0, 1), round(cy_m * 1000.0, 1), round(cz_m * 1000.0, 1)],
+                    "max_height_mm": round(float(h_col.max()) * 1000.0, 1),
+                    "radius_xy_m": round(radius_xy, 4),
+                    "pixel_uv": [
+                        round(float((u_grid * h_col).sum() / w_sum), 1),
+                        round(float((v_grid * h_col).sum() / w_sum), 1),
+                    ],
+                    "num_pts": area,
+                }
+            )
+    except Exception:
+        px, py, p_tab = bx[fg], by[fg], plane_z[fg]
+        h_col = np.clip(height_above_table[fg], 0.005, 0.30)
+        w_sum = float(h_col.sum())
+        cx_m = float((px * h_col).sum() / w_sum)
+        cy_m = float((py * h_col).sum() / w_sum)
+        cz_m = float(((p_tab + 0.5 * h_col) * h_col).sum() / w_sum)
+        radius_xy = max(0.015, 0.5 * math.hypot(float(px.max() - px.min()), float(py.max() - py.min())))
+        centroids.append(
+            {
+                "xyz_m": [round(cx_m, 5), round(cy_m, 5), round(cz_m, 5)],
+                "xyz_mm": [round(cx_m * 1000.0, 1), round(cy_m * 1000.0, 1), round(cz_m * 1000.0, 1)],
+                "max_height_mm": round(float(h_col.max()) * 1000.0, 1),
+                "radius_xy_m": round(radius_xy, 4),
+                "pixel_uv": [round(float(w * 0.5), 1), round(float(h * 0.5), 1)],
+                "num_pts": int(px.size),
+            }
+        )
+
+    centroids.sort(key=lambda c: c["num_pts"], reverse=True)
+    return centroids
+
+
 def adapt_graspnet_candidates(
     grasp_array_17: np.ndarray,
     T_base_cam: np.ndarray,
     T_link6_tcp: np.ndarray,
     cfg: Dict[str, Any],
+    object_centroids_base: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
-    """Filter and transform GraspNet candidates into safe base_link TCP/pregrasp/lift poses."""
+    """Filter and transform GraspNet/HGGD candidates into safe base_link TCP/pregrasp/lift poses."""
     gcfg = cfg["gripper_z_efg_c50"]
     tw = cfg["table_and_workspace"]
+    rcfg = cfg.get("ranking", {})
 
     max_w = float(gcfg["max_width_m"]) - float(gcfg.get("width_safety_margin_m", 0.004))
     min_w = float(gcfg.get("min_width_m", 0.004))
@@ -164,6 +297,18 @@ def adapt_graspnet_candidates(
     x_min, x_max = float(tw["x_min_m"]), float(tw["x_max_m"])
     y_min, y_max = float(tw["y_min_m"]), float(tw["y_max_m"])
     min_score = float(cfg.get("stabilizer", {}).get("min_score", 0.10))
+
+    w_score = float(rcfg.get("score_weight", 1.0))
+    w_com_xy = float(rcfg.get("com_xy_weight", 8.0))
+    w_width = float(rcfg.get("width_weight", 0.8))
+    w_tilt = float(rcfg.get("tilt_weight", 0.010))
+    com_match_r = float(rcfg.get("com_match_radius_m", 0.14))
+
+    centroids_xy = [
+        np.asarray(c["xyz_m"][:2], dtype=np.float64)
+        for c in (object_centroids_base or [])
+        if "xyz_m" in c
+    ]
 
     T_tcp_link6 = np.linalg.inv(T_link6_tcp)
 
@@ -194,15 +339,20 @@ def adapt_graspnet_candidates(
             counts["rej_width"] += 1
             continue
 
-        # GraspNet pose -> TCP pose in camera frame (+Z = approach, +X = closing)
+        # GraspNet/HGGD pose -> TCP pose in camera frame (+Z = approach, +Y = closing)
         R_cam_tcp = R_cam_grasp @ R_GRASPNET_TO_TCP
-        # Apply optional fingertip depth shift along TCP +Z (GraspNet +X)
+        # Raw surface-level TCP before extra penetration offset
+        t_cam_tcp_raw = t_cam_grasp + R_cam_tcp[:, 2] * depth
+        T_base_tcp_raw = T_base_cam @ make_transform(R_cam_tcp, t_cam_tcp_raw)
+        raw_z = float(T_base_tcp_raw[2, 3])
+
+        # Apply fingertip penetration shift along TCP +Z (GraspNet +X) so fingertips reach object mid-body
         t_cam_tcp = t_cam_grasp + R_cam_tcp[:, 2] * (depth + depth_off)
         T_cam_tcp = make_transform(R_cam_tcp, t_cam_tcp)
 
         # Transform to base_link
         T_base_tcp = T_base_cam @ T_cam_tcp
-        pos = T_base_tcp[:3, 3]
+        pos = T_base_tcp[:3, 3].copy()
         approach_base = T_base_tcp[:3, 2]
 
         # Enforce downward-ish approach angle
@@ -217,10 +367,13 @@ def adapt_graspnet_candidates(
             counts["rej_xy_bounds"] += 1
             continue
 
-        # Enforce hard table safety Z floor
-        if pos[2] < z_floor:
+        # Reject genuinely below-table raw grasps; otherwise clamp depth-offset grasps to safe Z floor
+        if raw_z < z_floor - 0.015:
             counts["rej_floor_z"] += 1
             continue
+        if pos[2] < z_floor:
+            pos[2] = z_floor
+            T_base_tcp = make_transform(T_base_tcp[:3, :3], pos)
 
         # Optionally project to pure vertical top-down approach (base_link -Z) while keeping closing yaw (+Y)
         if force_topdown:
@@ -246,10 +399,27 @@ def adapt_graspnet_candidates(
         T_base_link6_pre = T_base_pre @ T_tcp_link6
         T_base_link6_lift = T_base_lift @ T_tcp_link6
 
+        # Horizontal lever arm from nearest object 3D center-of-mass (anti-slip torque penalty)
+        com_offset_xy_m: Optional[float] = None
+        if centroids_xy:
+            dists = [float(np.linalg.norm(pos[:2] - cxy)) for cxy in centroids_xy]
+            nearest_d = min(dists)
+            if nearest_d <= com_match_r:
+                com_offset_xy_m = nearest_d
+
+        rank_score = (
+            w_score * score
+            - (w_com_xy * com_offset_xy_m if com_offset_xy_m is not None else 0.0)
+            - w_width * width
+            - w_tilt * tilt_deg
+        )
+
         counts["accepted"] += 1
         accepted.append(
             {
                 "score": round(score, 4),
+                "rank_score": round(rank_score, 4),
+                "com_offset_mm": round(com_offset_xy_m * 1000.0, 1) if com_offset_xy_m is not None else None,
                 "width_m": round(width, 5),
                 "width_mm": round(width * 1000.0, 2),
                 "height_m": round(height, 5),
@@ -264,11 +434,8 @@ def adapt_graspnet_candidates(
             }
         )
 
-    # Prefer high-score, narrow-edge, and near-vertical top-down grasps
-    accepted.sort(
-        key=lambda item: item["score"] - 0.015 * item["tilt_from_down_deg"] - 4.0 * item["width_m"],
-        reverse=True,
-    )
+    # Sort by CoM-balanced composite rank score (high confidence, small CoM lever arm, moderate width, vertical)
+    accepted.sort(key=lambda item: item["rank_score"], reverse=True)
     return accepted, counts
 
 
@@ -320,11 +487,13 @@ class GraspStabilizer:
                         continue
                     ang = rotation_angle_deg(cT[:3, :3], seed_R)
                     if ang <= self.rot_tol_deg:
-                        if frame_best is None or cand["score"] > frame_best["score"]:
+                        c_rk = cand.get("rank_score", cand["score"])
+                        b_rk = frame_best.get("rank_score", frame_best["score"]) if frame_best is not None else -1e9
+                        if frame_best is None or c_rk > b_rk:
                             frame_best = cand
                 if frame_best is not None:
                     matched_frames += 1
-                    matched_scores.append(frame_best["score"])
+                    matched_scores.append(frame_best.get("rank_score", frame_best["score"]))
 
             if matched_frames >= self.min_cluster_hits:
                 mean_score = float(np.mean(matched_scores))

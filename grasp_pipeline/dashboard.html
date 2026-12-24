@@ -154,7 +154,7 @@
       </div>
       <div class="media-box" style="aspect-ratio:16/9; position:relative;">
         <img id="hggdRectImg" src="/api/hggd/rect_stream" alt="HGGD 2D/6-DoF 抓取矩形框" />
-        <span style="position:absolute;left:8px;top:6px;background:rgba(7,10,15,.72);padding:2px 7px;border-radius:4px;font-size:11px;color:#e2e8f0;">Stage 2 · 局部 6-DoF 抓取框 (绿=Top1 / 蓝=候选)</span>
+        <span style="position:absolute;left:8px;top:6px;background:rgba(7,10,15,.72);padding:2px 7px;border-radius:4px;font-size:11px;color:#e2e8f0;">Stage 2 · 质心均衡 6-DoF 抓姿 (绿=Top1 / 蓝=候选 / 紫+=质心CoM)</span>
       </div>
     </div>
     <div class="kpi-grid">
@@ -166,8 +166,8 @@
     <div class="muted mono" id="gFilterLine">纯 HGGD 流程：热力图引导 → 局部 6-DoF 细化 → 安全底面(Z ≥ -33mm)</div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>得分</th><th>宽度(mm)</th><th>倾角(°)</th><th>TCP XYZ (mm)</th></tr></thead>
-        <tbody id="graspTbody"><tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">等待 HGGD 候选抓姿</td></tr></tbody>
+        <thead><tr><th>#</th><th>得分</th><th>质心偏距(mm)</th><th>宽度(mm)</th><th>倾角(°)</th><th>TCP XYZ (mm)</th></tr></thead>
+        <tbody id="graspTbody"><tr><td colspan="6" class="muted" style="text-align:center; padding:14px;">等待 HGGD 候选抓姿</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -454,9 +454,10 @@ function render(st) {
     $("graspTbody").innerHTML = cands.length
       ? cands.slice(0, 8).map((c, i) => `<tr>
           <td>${i + 1}</td><td class="mono">${c.score.toFixed(3)}</td>
+          <td class="mono">${c.com_offset_mm != null ? c.com_offset_mm.toFixed(1) : "—"}</td>
           <td class="mono">${c.width_mm.toFixed(1)}</td><td class="mono">${c.tilt_from_down_deg.toFixed(1)}</td>
           <td class="mono">${c.tcp_grasp.xyz_mm.map(v => v.toFixed(1)).join(", ")}</td></tr>`).join("")
-      : `<tr><td colspan="5" class="muted" style="text-align:center; padding:14px;">无满足条件的热力图抓姿</td></tr>`;
+      : `<tr><td colspan="6" class="muted" style="text-align:center; padding:14px;">无满足条件的热力图抓姿</td></tr>`;
   }
 
   $("btnPlan").disabled = st.planning_busy || st.executing_busy || !st.moveit_online || !(gd && (gd.locked || (gd.candidates && gd.candidates.length)));

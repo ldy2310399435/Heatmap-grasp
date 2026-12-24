@@ -35,13 +35,12 @@ table_and_workspace:
   collision_box_size_m: [0.80, 0.80, 0.04]
 
 gripper_z_efg_c50:
-  # GraspNet predicts Franka-style finger-clearance width (often 65-95 mm on metallic cans);
-  # allow up to 100 mm and rank narrowest edge first in grasp_core.py
-  max_width_m: 0.100
-  width_safety_margin_m: 0.000
+  # Real Z-EFG-C50 max opening ~60 mm (6 cm): cap strictly at 60 mm effective width
+  max_width_m: 0.062
+  width_safety_margin_m: 0.002
   min_width_m: 0.005
-  # Extra shift along TCP +Z (approach direction) to align GraspNet grasp center to real fingertip pinch point
-  approach_depth_offset_m: 0.000
+  # Extra shift along TCP +Z (approach direction) to descend from HGGD top-surface point to object mid-body (+45 mm)
+  approach_depth_offset_m: 0.045
   # Reject grasps whose raw approach axis tilts more than this angle away from straight down (base_link -Z)
   max_tilt_from_down_deg: 55.0
   # Snap accepted grasps to pure vertical top-down approach (base_link -Z) while preserving horizontal closing yaw
@@ -54,6 +53,20 @@ gripper_z_efg_c50:
   io_open_value: 0
   io_close_value: 1
   gripper_settle_s: 0.8
+
+ranking:
+  # Composite grasp ranking balancing HGGD confidence, object CoM lever arm (anti-slip), width, and tilt:
+  # rank_score = score_weight * score - com_xy_weight * com_offset_xy_m - width_weight * width_m - tilt_weight * tilt_deg
+  score_weight: 1.0
+  # Horizontal distance from object 3D center-of-mass (m); higher value pulls grasp closer to CoM to prevent torque slip
+  com_xy_weight: 8.0
+  # Moderate width preference (reduced from 4.0 so narrow rims do not beat balanced CoM grasps)
+  width_weight: 0.8
+  tilt_weight: 0.010
+  # Max horizontal distance (m) to associate a grasp candidate with a detected object centroid
+  com_match_radius_m: 0.14
+  # Foreground height above fitted local table plane (m) used to segment objects for CoM estimation
+  centroid_z_margin_m: 0.018
 
 stabilizer:
   # Multi-frame clustering to eliminate single-frame Top-1 jitter
